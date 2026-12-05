@@ -1,0 +1,244 @@
+'use strict';
+
+const vscode = require('vscode');
+const { WorkspaceIndex, section, fileKind, isCodeFile } = require('./workspace-index');
+const { findDefinitions, assignedValues, identifier } = require('./definitions');
+const { functionReference, findFunctions } = require('./functions');
+
+const languages = ['c', 'cpp'];
+const maxHoverRows = 8;
+
+function shortText(value, length = 220) {
+    const singleLine = value.replace(/\s+/g, ' ');
+    return singleLine.length > length ? singleLine.slice(0, length - 1) + '…' : singleLine;
+}
+
+function relativePath(uri) {
+    return vscode.workspace.asRelativePath(vscode.Uri.parse(uri), false);
+}
+
+function hoverFor(result) {
+    const { range, symbol, definitions, index, settings } = result;
+    const markdown = new vscode.MarkdownString();
+    markdown.appendMarkdown('**工程常量** ');
+    markdown.appendText(symbol);
+    for (const definition of definitions.slice(0, maxHoverRows)) {
+        markdown.appendMarkdown('\n\n');
+        markdown.appendText(
+            `${definition.source} · ${relativePath(definition.uri)}${definition.path ? ' · ' + definition.path : ''}`,
+        );
+        if (definition.condition) {
+            markdown.appendMarkdown('\n\n');
+            markdown.appendText(`预处理条件 ${shortText(definition.condition)}`);
+        }
+        if (definition.value !== undefined) {
+            markdown.appendMarkdown('\n\n');
+            const label = definition.source.startsWith('头文件') ? '定义表达式' : '记录值';
+            markdown.appendText(`${label} ${shortText(definition.value)}`);
+        }
+        const values = definition.variantConstant || index.assignments.has(definition.path)
+            ? assignedValues(index, definition.path, settings.arxmlValueSet)
+            : { assignments: [] };
+        if (values.selectionError) {
+            markdown.appendMarkdown('\n\n');
+            markdown.appendText(`${values.selectionError}（${settings.arxmlValueSet}）`);
+        } else if (values.selectedSet && !values.assignments.length) {
+            markdown.appendMarkdown('\n\n');
+            markdown.appendText(`值集 ${values.selectedSet} 中没有该常量的赋值。`);
+        }
+        for (const entry of values.assignments.slice(0, maxHoverRows)) {
+            markdown.appendMarkdown('\n\n');
+            markdown.appendText(`值集 ${entry.set} · ${shortText(entry.value)} · ${relativePath(entry.uri)}`);
+        }
+        if (values.assignments.length > maxHoverRows) {
+            markdown.appendMarkdown('\n\n');
+            markdown.appendText(`共找到 ${values.assignments.length} 条值集赋值。`);
+        }
+        if (definition.value === undefined && !values.assignments.length && !values.selectedSet) {
+            markdown.appendMarkdown('\n\n');
+            markdown.appendText('已找到定义，索引中没有可显示的值。');
+        }
+    }
+    if (definitions.length > maxHoverRows) {
+        markdown.appendMarkdown('\n\n');
+        markdown.appendText(`共找到 ${definitions.length} 个来源。可通过「跳转到常量来源」查看。`);
+    }
+    return new vscode.Hover(markdown, range);
+}
+
+async function toLink(definition, originSelectionRange, output) {
+    try {
+        const targetUri = vscode.Uri.parse(definition.uri);
+        const document = await vscode.workspace.openTextDocument(targetUri);
+        const start = document.positionAt(definition.offset);
+        const end = document.positionAt(definition.offset + definition.selectionLength);
+        const candidate = new vscode.Range(start, end);
+        const targetSelectionRange = document.getText(candidate) === definition.name
+            ? candidate
+            : new vscode.Range(start, start);
+        return { originSelectionRange, targetUri, targetRange: document.lineAt(start).range, targetSelectionRange };
+    } catch (error) {
+        output.appendLine(`打开 ${relativePath(definition.uri)} 失败：${error.message}`);
+        return undefined;
+    }
+}
+
+function activate(context) {
+    const output = vscode.window.createOutputChannel('工程常量导航');
+    const indexes = new Map();
+    const selector = languages.map(language => ({ language }));
+
+    function indexFor(uri) {
+        const folder = vscode.workspace.getWorkspaceFolder(uri);
+        if (!folder) {
+            return undefined;
+        }
+        const key = folder.uri.toString();
+        if (!indexes.has(key)) {
+            indexes.set(key, new WorkspaceIndex(folder, output));
+        }
+        return indexes.get(key);
+    }
+
+    function resetIndexes() {
+        for (const index of indexes.values()) {
+            index.dispose();
+        }
+        indexes.clear();
+    }
+
+    async function resolve(document, position, token, searchFunctions = false) {
+        const range = document.getWordRangeAtPosition(position, /[A-Za-z0-9_]+/);
+        const symbol = range ? document.getText(range) : '';
+        if (!identifier.test(symbol) || token?.isCancellationRequested) {
+            return undefined;
+        }
+        const workspaceIndex = indexFor(document.uri);
+        if (!workspaceIndex) {
+            return undefined;
+        }
+        const fromCsv = /\.csv$/i.test(document.uri.path);
+        const reference = searchFunctions
+            ? functionReference(document.getText(), document.offsetAt(range.start), document.offsetAt(range.end), fromCsv)
+            : undefined;
+        try {
+            const index = await workspaceIndex.load();
+            if (token?.isCancellationRequested) {
+                return undefined;
+            }
+            const settings = workspaceIndex.settings;
+            const functions = reference ? findFunctions(index, reference, document.uri.toString(), fromCsv) : [];
+            const definitions = functions.length || fromCsv ? functions : findDefinitions(index, symbol, settings);
+            return definitions.length ? { range, symbol, index, settings, definitions } : undefined;
+        } catch (error) {
+            output.appendLine(`读取工程索引失败：${error.message}`);
+            return undefined;
+        }
+    }
+
+    function invalidateDocument(document) {
+        const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+        const index = folder && indexes.get(folder.uri.toString());
+        if (index && (fileKind(document.uri) || isCodeFile(document.uri) || index.inventory?.has(document.uri.toString()))) {
+            index.invalidate(document.uri);
+        }
+    }
+
+    context.subscriptions.push(
+        output,
+        { dispose: resetIndexes },
+        vscode.workspace.onDidChangeWorkspaceFolders(resetIndexes),
+        vscode.workspace.onDidChangeConfiguration(event => {
+            if (event.affectsConfiguration(section)) {
+                resetIndexes();
+            }
+        }),
+        vscode.workspace.onDidChangeTextDocument(event => {
+            if (event.contentChanges.length) {
+                invalidateDocument(event.document);
+            }
+        }),
+        vscode.workspace.onDidSaveTextDocument(invalidateDocument),
+        vscode.workspace.onDidCloseTextDocument(invalidateDocument),
+        vscode.languages.registerHoverProvider(selector, {
+            async provideHover(document, position, token) {
+                const result = await resolve(document, position, token);
+                return result ? hoverFor(result) : undefined;
+            },
+        }),
+        vscode.languages.registerDefinitionProvider([...selector, { pattern: '**/*.[cC][sS][vV]' }], {
+            async provideDefinition(document, position, token) {
+                const result = await resolve(document, position, token, true);
+                if (!result) {
+                    return undefined;
+                }
+                const links = [];
+                for (const definition of result.definitions) {
+                    if (token.isCancellationRequested) {
+                        return undefined;
+                    }
+                    const link = await toLink(definition, result.range, output);
+                    if (link) {
+                        links.push(link);
+                    }
+                }
+                return links;
+            },
+        }),
+        vscode.commands.registerCommand('systemConstants.openDefinition', async () => {
+            const editor = vscode.window.activeTextEditor;
+            if (!editor || !languages.includes(editor.document.languageId)) {
+                return;
+            }
+            const result = await resolve(editor.document, editor.selection.active);
+            if (!result) {
+                vscode.window.showInformationMessage('光标处没有匹配的常量来源。');
+                return;
+            }
+            const options = result.definitions.map(definition => ({
+                definition,
+                label: definition.path ?? definition.name,
+                description: `${definition.source} · ${relativePath(definition.uri)}`,
+                detail: [definition.value, definition.condition].filter(Boolean).map(value => shortText(value)).join(' · '),
+            }));
+            const choice = options.length === 1 ? options[0] : await vscode.window.showQuickPick(options, {
+                placeHolder: '选择要打开的常量来源',
+                matchOnDescription: true,
+                matchOnDetail: true,
+            });
+            if (choice) {
+                const link = await toLink(choice.definition, result.range, output);
+                if (link) {
+                    await vscode.window.showTextDocument(link.targetUri, { selection: link.targetSelectionRange });
+                }
+            }
+        }),
+        vscode.commands.registerCommand('systemConstants.rebuildIndex', async () => {
+            const folders = vscode.workspace.workspaceFolders ?? [];
+            if (!folders.length) {
+                vscode.window.showInformationMessage('请先在 VS Code 打开工程根目录。');
+                return;
+            }
+            try {
+                await vscode.window.withProgress({
+                    location: vscode.ProgressLocation.Notification,
+                    title: '正在重建工程索引',
+                }, async () => {
+                    const rebuilt = await Promise.all(folders.map(async folder => {
+                        const workspaceIndex = indexFor(folder.uri);
+                        workspaceIndex.clear();
+                        return workspaceIndex.load();
+                    }));
+                    const constants = rebuilt.reduce((total, index) => total + index.byName.size, 0);
+                    const functions = rebuilt.reduce((total, index) => total + index.functions.size, 0);
+                    vscode.window.showInformationMessage(`工程索引已更新，找到 ${constants} 个常量名和 ${functions} 个函数名。`);
+                });
+            } catch (error) {
+                output.appendLine(error.message);
+                vscode.window.showErrorMessage('重建工程索引失败，请查看「工程常量导航」输出。');
+            }
+        }),
+    );
+}
+
+module.exports = { activate };

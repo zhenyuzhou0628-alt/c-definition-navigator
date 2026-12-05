@@ -1,0 +1,4 @@
+Function,Notes
+demo_scale,Function implemented in Helpers.c
+local_gain,Private functions with the same name in two files
+header_gain,Static inline function defined in Helpers.h

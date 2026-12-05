@@ -1,0 +1,155 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const { parseDefinitions, createIndex, findDefinitions, assignedValues } = require('../src/definitions');
+const { decodeXml } = require('../src/xml');
+const { indexCode, functionReference, findFunctions } = require('../src/functions');
+
+function fixture(name) {
+    return readFileSync(path.join(__dirname, '..', 'demo', name), 'utf8');
+}
+
+test('resolves AUTOSAR assignments across files by their full reference path', () => {
+    const definitions = parseDefinitions(fixture('FC_Demo/SystemConstants.arxml'), 'xml');
+    const assignments = parseDefinitions(fixture('bin/VariantValues.arxml'), 'xml');
+    const index = createIndex([['definition', definitions], ['variants', assignments]]);
+    const direct = findDefinitions(index, 'DEMO_FAN_ENABLED', { symbolMap: {}, symbolPrefixes: [] });
+    assert.equal(direct[0].uri, 'definition');
+    assert.equal(direct[0].path, '/System/DEMO_FAN_ENABLED');
+    assert.deepEqual(assignedValues(index, direct[0].path, '').assignments.map(entry => entry.value), ['0', '1']);
+    assert.deepEqual(assignedValues(index, direct[0].path, 'Road').assignments.map(entry => entry.value), ['1']);
+    assert.deepEqual(assignedValues(index, '/Other/DEMO_FAN_ENABLED', 'Road').assignments, []);
+    assert.equal(assignedValues(index, direct[0].path, 'Unknown').selectionError, '未找到所选值集');
+});
+
+test('supports namespace prefixes, XML attributes, CDATA, and UTF-16', () => {
+    const text = '<p:ROOT xmlns:p="test"><p:SYSVAR id="EngineLimit"><p:DATA><p:DEFAULT><![CDATA[45 < 60]]></p:DEFAULT></p:DATA></p:SYSVAR></p:ROOT>';
+    const bytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+    const rules = [{ element: 'SYSVAR', name: '@id', value: 'DATA/DEFAULT' }];
+    const [entry] = parseDefinitions(decodeXml(bytes), 'xml', rules).definitions;
+    assert.equal(entry.value, '45 < 60');
+    assert.equal(text.slice(entry.offset, entry.offset + entry.selectionLength), 'EngineLimit');
+});
+
+test('rejects unclosed elements and reads neither XML comments nor external entities', () => {
+    assert.throws(() => parseDefinitions('<ROOT><NAME></ROOT>', 'xml'), /结束标签不匹配/);
+    const text = '<!DOCTYPE ROOT [<!ENTITY ext SYSTEM "file:///never-open">]><ROOT><!-- <SYSTEM-CONSTANT name="FAKE" value="1"/> --><SYSTEM-CONSTANT name="REAL" value="A &amp; &ext; &gt; B"/></ROOT>';
+    const definitions = parseDefinitions(text, 'xml').definitions;
+    assert.equal(definitions.length, 1);
+    assert.equal(definitions[0].value, 'A & &ext; > B');
+});
+
+test('keeps same-name ARXML definitions distinct and honors explicit symbol maps', () => {
+    const files = ['A', 'B'].map((pkg, index) => [pkg, parseDefinitions(
+        `<AR-PACKAGE><SHORT-NAME>${pkg}</SHORT-NAME><ELEMENTS><CONSTANT-SPECIFICATION><SHORT-NAME>CAP</SHORT-NAME><VALUE-SPEC><NUMERICAL-VALUE-SPECIFICATION><VALUE>${index}</VALUE></NUMERICAL-VALUE-SPECIFICATION></VALUE-SPEC></CONSTANT-SPECIFICATION></ELEMENTS></AR-PACKAGE>`,
+        'xml',
+    )]);
+    const index = createIndex(files);
+    assert.equal(findDefinitions(index, 'X_CAP', { symbolMap: {}, symbolPrefixes: ['X_'] }).length, 2);
+    assert.deepEqual(
+        findDefinitions(index, 'CAP', { symbolMap: { CAP: '/B/CAP' }, symbolPrefixes: [] }).map(row => row.value),
+        ['1'],
+    );
+});
+
+test('reads object macros, continuation lines, and simple const declarations with offsets', () => {
+    const text = [
+        '/* #define BAD 999 */',
+        '#if defined(BENCH)',
+        '# define SPEED_LIMIT (100U + \\',
+        ' 5U) /* high range */',
+        '#else',
+        '#define SPEED_LIMIT 40U',
+        '#endif',
+        '#define FUNCTION(x) ((x) + 1)',
+        '#define EMPTY',
+        'static const unsigned int GAIN = 7U;',
+        '#define LABEL "https://test.local/"',
+    ].join('\r\n');
+    const definitions = parseDefinitions(text, 'header').definitions;
+    assert.deepEqual(definitions.map(entry => entry.name), ['SPEED_LIMIT', 'SPEED_LIMIT', 'GAIN', 'LABEL']);
+    assert.equal(definitions[0].value.replace(/\s+/g, ' '), '(100U + 5U)');
+    assert.match(definitions[1].condition, /#else/);
+    assert.equal(definitions[2].value, '7U');
+    assert.equal(definitions[3].value, '"https://test.local/"');
+    for (const entry of definitions) {
+        assert.equal(text.slice(entry.offset, entry.offset + entry.selectionLength), entry.name);
+    }
+});
+
+test('reads the resolved-value column in generated HTML without treating scripts as report rows', () => {
+    const text = '<script>let x = "<table><tr><th>Symbol</th><th>Value</th></tr><tr><td>FAKE</td><td>9</td></tr></table>";</script>'
+        + '<table><tr><th>Name<th>Value<th>Resolved Value<tr><td><code>BUILD_ID</code><td>0<td>0x2A</table>';
+    const definitions = parseDefinitions(text, 'html').definitions;
+    assert.equal(definitions.length, 1);
+    assert.equal(definitions[0].value, '0x2A');
+    assert.equal(text.slice(definitions[0].offset, definitions[0].offset + definitions[0].selectionLength), 'BUILD_ID');
+});
+
+test('reads line-oriented reports and keeps zero-valued constants', () => {
+    const text = ' BUILD_LEVEL : 0\r\nTRACE_FLAG = false\r\nprefix OTHER = 3\r\n';
+    const definitions = parseDefinitions(text, 'report').definitions;
+    assert.deepEqual(definitions.map(entry => [entry.name, entry.value]), [['BUILD_LEVEL', '0'], ['TRACE_FLAG', 'false']]);
+});
+
+test('indexes C and AUTOSAR function bodies with exact name offsets', () => {
+    const source = [
+        '#define BAD_FUNCTION(name) \\',
+        '  int name(void) { return 0; }',
+        '/* int ignored(void) {} */',
+        'int prototype(int x);',
+        'static void retained(void);',
+        'void retained(void) {}',
+        'STATIC FUNC(void, APP_CODE)',
+        'RunJob(int value __attribute__((unused)))',
+        '{',
+        '  if (value) { log_it("static x() {}"); }',
+        '}',
+        'const char * const text = "void not_a_function() {}";',
+        'extern "C" { int plain(int x) { return x; } }',
+        'namespace demo { int scale(int x) { return x + 1; } }',
+        'int Worker::size() const { return 0; }',
+    ].join('\n');
+    const { functions } = indexCode(source);
+    assert.deepEqual(functions.map(row => [row.qualifiedName, row.internal]), [
+        ['retained', true], ['RunJob', true], ['plain', false], ['demo::scale', false], ['Worker::size', false],
+    ]);
+    for (const row of functions) {
+        assert.equal(source.slice(row.offset, row.offset + row.selectionLength), row.name);
+    }
+});
+
+test('resolves same-file and transitive include statics while keeping foreign statics for CSV searches', () => {
+    const control = 'file:///test/Control.c';
+    const helpers = 'file:///test/Helpers.c';
+    const header = 'file:///test/include/Private.h';
+    const index = createIndex([
+        [control, '#include "Project.h"\nstatic int local_gain(void) { return 1; }'],
+        [helpers, fixture('FC_Demo/Helpers.c') + '\nstatic int foreign_only(void) { return 0; }'],
+        ['file:///test/include/Project.h', '#include "Private.h"'],
+        [header, 'static inline int header_gain(void) { return 2; }'],
+    ].map(([uri, source]) => [uri, { definitions: [], assignments: [], sets: [], code: indexCode(source) }]));
+    assert.deepEqual(findFunctions(index, { name: 'demo_scale' }, control, false).map(row => row.uri), [helpers]);
+    assert.deepEqual(findFunctions(index, { name: 'local_gain' }, control, false).map(row => row.uri), [control]);
+    assert.deepEqual(findFunctions(index, { name: 'local_gain' }, control, true).map(row => row.uri), [control, helpers]);
+    assert.deepEqual(findFunctions(index, { name: 'header_gain' }, control, false).map(row => row.uri), [header]);
+    assert.deepEqual(findFunctions(index, { name: 'foreign_only' }, control, false), []);
+});
+
+test('recognizes text report names and C calls outside comments and strings', () => {
+    for (const [text, fromCsv, expected] of [
+        ['Example,42', true, { name: 'Example', qualifier: undefined }],
+        ['Worker :: Example,value', true, { name: 'Example', qualifier: 'Worker::' }],
+        ['value = Example /* note */ (1);', false, { name: 'Example', qualifier: undefined }],
+        ['int (*callback)(int) = &Example;', false, { name: 'Example', qualifier: undefined }],
+        ['// Example(1)', false, undefined],
+        ['"Example(1)"', false, undefined],
+        ['obj->Example(1);', false, undefined],
+    ]) {
+        const start = text.indexOf('Example');
+        assert.deepEqual(functionReference(text, start, start + 'Example'.length, fromCsv), expected, text);
+    }
+});

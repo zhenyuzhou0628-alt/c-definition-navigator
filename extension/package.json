@@ -1,0 +1,108 @@
+{
+  "name": "system-constants",
+  "displayName": "C Definition Navigator",
+  "description": "Jump to C/C++ definitions from code or CSV and inspect constants in headers, XML/ARXML, and build reports.",
+  "version": "0.3.0",
+  "publisher": "local-engineering",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Other"],
+  "main": "./src/extension.js",
+  "activationEvents": ["onLanguage:c", "onLanguage:cpp", "onLanguage:csv", "workspaceContains:**/*.[cC][sS][vV]"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "scripts": {
+    "test": "node --test test/index.test.js",
+    "package": "python scripts/package.py"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "systemConstants.openDefinition",
+        "title": "跳转到常量来源",
+        "category": "工程常量导航",
+        "enablement": "editorLangId == c || editorLangId == cpp"
+      },
+      {
+        "command": "systemConstants.rebuildIndex",
+        "title": "重建工程索引",
+        "category": "工程常量导航"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "systemConstants.openDefinition",
+          "when": "editorLangId == c || editorLangId == cpp",
+          "group": "navigation@25"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "工程常量导航",
+      "properties": {
+        "systemConstants.include": {
+          "type": "string",
+          "default": "**/*.{h,hh,hpp,hxx,xml,arxml,html,htm,H,HH,HPP,HXX,XML,ARXML,HTML,HTM}",
+          "scope": "resource",
+          "description": "在项目根目录内查找头文件、XML/ARXML 和 HTML 的 glob。路径分隔符使用 /。"
+        },
+        "systemConstants.textReportInclude": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "可选，查找包含 NAME = VALUE 或 NAME: VALUE 的文本编译报告。填写针对具体报告的 glob。"
+        },
+        "systemConstants.functionInclude": {
+          "type": "string",
+          "default": "**/*.{c,cc,cpp,cxx,h,hh,hpp,hxx,C,CC,CPP,CXX,H,HH,HPP,HXX}",
+          "scope": "resource",
+          "description": "在工程中查找函数实现的源文件 glob。可限定为当前使用的源码目录，留空可关闭函数索引。"
+        },
+        "systemConstants.exclude": {
+          "type": "string",
+          "default": "**/{.git,.svn,.hg,node_modules,.platformio,.venv}/**",
+          "scope": "resource",
+          "description": "排除文件或目录的 glob。留空表示不使用此排除规则。"
+        },
+        "systemConstants.symbolPrefixes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": [],
+          "scope": "resource",
+          "description": "代码符号与 XML 名称不完全匹配时，按此顺序尝试去掉代码符号前缀。"
+        },
+        "systemConstants.symbolMap": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "default": {},
+          "scope": "resource",
+          "description": "显式映射 C 符号到 XML 短名称或 /包/常量 全路径。"
+        },
+        "systemConstants.arxmlValueSet": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "当前工程使用的 AUTOSAR 值集全路径或唯一短名称。留空时显示索引中可见的赋值来源。"
+        },
+        "systemConstants.xmlRules": {
+          "type": "array",
+          "default": [],
+          "scope": "resource",
+          "description": "项目自定义 XML 记录规则。字段使用相对路径，属性以 @ 开头。",
+          "items": {
+            "type": "object",
+            "required": ["element", "name", "value"],
+            "additionalProperties": false,
+            "properties": {
+              "element": { "type": "string", "minLength": 1 },
+              "name": { "type": "string", "minLength": 1 },
+              "value": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    }
+  }
+}
