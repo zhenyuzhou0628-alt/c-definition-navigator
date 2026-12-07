@@ -1,6 +1,7 @@
 'use strict';
 
 const { parseXml, readField } = require('./xml');
+const { IncludeLookup } = require('./includes');
 
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const xmlElements = new Set(['SW-SYSTEMCONST', 'SW-SYSTEM-CONSTANT', 'SYSTEM-CONSTANT', 'CONSTANT-SPECIFICATION']);
@@ -273,7 +274,8 @@ function createIndex(files) {
             }
         }
     }
-    return { byName, byPath, assignments, valueSets, functions, codeFiles };
+    const includeLookup = new IncludeLookup(codeFiles.keys());
+    return { byName, byPath, assignments, valueSets, functions, codeFiles, includeLookup };
 }
 
 function findDefinitions(index, symbol, settings) {

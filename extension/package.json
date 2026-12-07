@@ -1,8 +1,8 @@
 {
   "name": "system-constants",
   "displayName": "C Definition Navigator",
-  "description": "Jump to C/C++ definitions from code or CSV and inspect constants in headers, XML/ARXML, and build reports.",
-  "version": "0.3.0",
+  "description": "Navigate C/C++ definitions, header includes, include trees, and engineering constants in VS Code.",
+  "version": "0.4.0",
   "publisher": "local-engineering",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages", "Other"],
@@ -19,6 +19,11 @@
   "contributes": {
     "commands": [
       {
+        "command": "systemConstants.showIncludeTree",
+        "title": "Show Include Tree",
+        "category": "C Definition Navigator"
+      },
+      {
         "command": "systemConstants.openDefinition",
         "title": "跳转到常量来源",
         "category": "工程常量导航",
@@ -30,8 +35,30 @@
         "category": "工程常量导航"
       }
     ],
+    "views": {
+      "explorer": [
+        { "id": "systemConstants.includeTree", "name": "Include Tree" },
+        { "id": "systemConstants.fileFunctions", "name": "File Functions" }
+      ]
+    },
+    "viewsWelcome": [
+      { "view": "systemConstants.includeTree", "contents": "Open a C/C++ source file or run Show Include Tree." },
+      { "view": "systemConstants.fileFunctions", "contents": "Open a C/C++ file to see its function definitions." }
+    ],
     "menus": {
+      "explorer/context": [
+        {
+          "command": "systemConstants.showIncludeTree",
+          "when": "resourceExtname =~ /\\.(c|cc|cpp|cxx|h|hh|hpp|hxx|inc|inl)$/i",
+          "group": "navigation"
+        }
+      ],
       "editor/context": [
+        {
+          "command": "systemConstants.showIncludeTree",
+          "when": "editorLangId == c || editorLangId == cpp",
+          "group": "navigation@24"
+        },
         {
           "command": "systemConstants.openDefinition",
           "when": "editorLangId == c || editorLangId == cpp",
@@ -56,9 +83,16 @@
         },
         "systemConstants.functionInclude": {
           "type": "string",
-          "default": "**/*.{c,cc,cpp,cxx,h,hh,hpp,hxx,C,CC,CPP,CXX,H,HH,HPP,HXX}",
+          "default": "**/*.{c,cc,cpp,cxx,h,hh,hpp,hxx,inc,inl,C,CC,CPP,CXX,H,HH,HPP,HXX,INC,INL}",
           "scope": "resource",
-          "description": "在工程中查找函数实现的源文件 glob。可限定为当前使用的源码目录，留空可关闭函数索引。"
+          "description": "查找函数实现和包含关系的 C/C++ 文件 glob。留空可关闭工程函数索引。"
+        },
+        "systemConstants.includePaths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": [],
+          "scope": "resource",
+          "description": "按顺序搜索的头文件目录，相对于当前工程根目录。带引号的 include 会先查找引用文件所在目录。"
         },
         "systemConstants.exclude": {
           "type": "string",

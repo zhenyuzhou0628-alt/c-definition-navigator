@@ -1,23 +1,14 @@
 'use strict';
 
-const { posix: path } = require('node:path');
 const { identifier } = require('./definitions');
+const { cTokens, includeDirective, reachableFiles } = require('./includes');
 
 const nonFunctionNames = new Set([
     'if', 'while', 'for', 'switch', 'catch', 'return', 'sizeof', 'alignof', '_Alignof',
     'decltype', 'noexcept', 'typeof', '__typeof__', '__attribute__', '__declspec', 'requires',
 ]);
 const suffixWords = new Set(['const', 'volatile', 'override', 'final', 'noexcept', '__attribute__', '__declspec']);
-
-function* cTokens(text) {
-    const pattern = /^[\t ]*#(?:\\\r?\n|[^\r\n])*|\/\/(?:\\\r?\n|[^\r\n])*|\/\*[\s\S]*?(?:\*\/|$)|(?:u8|[uUL])?R"([^\s()\\]{0,16})\([\s\S]*?\)\1"|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|[A-Za-z_]\w*|::|->|&&|[^\s]/gm;
-    for (const match of text.matchAll(pattern)) {
-        const value = match[0];
-        if (!value.startsWith('//') && !value.startsWith('/*')) {
-            yield { value, offset: match.index };
-        }
-    }
-}
+const documentCache = new WeakMap();
 
 function parenthesisGroups(tokens) {
     const groups = [];
@@ -97,9 +88,9 @@ function indexCode(text) {
     for (const token of cTokens(text)) {
         const { value } = token;
         if (value.trimStart().startsWith('#')) {
-            const include = /^\s*#\s*include\s*(?:"([^"]+)"|<([^>]+)>)/.exec(value.replace(/\\\r?\n/g, ''));
+            const include = includeDirective(token);
             if (include) {
-                includes.push({ name: include[1] ?? include[2], quoted: include[1] !== undefined });
+                includes.push(include);
             }
         } else if (hiddenBraces) {
             if (value === '{') hiddenBraces++;
@@ -147,6 +138,15 @@ function indexCode(text) {
     return { functions, includes };
 }
 
+function documentCode(document) {
+    let cached = documentCache.get(document);
+    if (cached?.version !== document.version) {
+        cached = { version: document.version, code: indexCode(document.getText()) };
+        documentCache.set(document, cached);
+    }
+    return cached.code;
+}
+
 function functionReference(text, start, end, fromCsv) {
     const before = text.slice(Math.max(0, start - 256), start);
     const name = text.slice(start, end);
@@ -167,43 +167,7 @@ function functionReference(text, start, end, fromCsv) {
     }
 }
 
-function normalizedPath(uri) {
-    const decoded = decodeURIComponent(new URL(uri).pathname);
-    return process.platform === 'win32' ? decoded.toLowerCase() : decoded;
-}
-
-function reachableFiles(codeFiles, origin) {
-    const byPath = new Map();
-    const byBasename = new Map();
-    for (const uri of codeFiles.keys()) {
-        const filePath = normalizedPath(uri);
-        byPath.set(filePath, uri);
-        const basename = path.basename(filePath);
-        const matches = byBasename.get(basename) ?? [];
-        matches.push(filePath);
-        byBasename.set(basename, matches);
-    }
-    const seen = new Set([origin]);
-    const pending = [origin];
-    while (pending.length) {
-        const current = pending.pop();
-        for (const include of codeFiles.get(current) ?? []) {
-            const name = include.name.replaceAll('\\', '/');
-            const normalized = process.platform === 'win32' ? name.toLowerCase() : name;
-            const direct = include.quoted && byPath.get(path.join(path.dirname(normalizedPath(current)), normalized));
-            const matches = direct ? [] : (byBasename.get(path.basename(normalized)) ?? [])
-                .filter(candidate => candidate.endsWith('/' + normalized));
-            const uri = direct || (matches.length === 1 ? byPath.get(matches[0]) : undefined);
-            if (uri && !seen.has(uri)) {
-                seen.add(uri);
-                pending.push(uri);
-            }
-        }
-    }
-    return seen;
-}
-
-function findFunctions(index, reference, origin, fromCsv) {
+function findFunctions(index, reference, origin, fromCsv, includePaths) {
     let candidates = index.functions.get(reference.name) ?? [];
     if (reference.qualifier) {
         const qualified = reference.qualifier + reference.name;
@@ -216,9 +180,9 @@ function findFunctions(index, reference, origin, fromCsv) {
     if (sameFile.length) {
         return sameFile;
     }
-    const reachable = reachableFiles(index.codeFiles, origin);
+    const reachable = reachableFiles(index, origin, includePaths);
     const visible = candidates.filter(row => row.internal && reachable.has(row.uri));
     return visible.length ? visible : candidates.filter(row => !row.internal);
 }
 
-module.exports = { indexCode, functionReference, findFunctions };
+module.exports = { indexCode, documentCode, functionReference, findFunctions };

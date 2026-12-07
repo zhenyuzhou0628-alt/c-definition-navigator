@@ -1,14 +1,21 @@
 # C Definition Navigator
 
-Jump from a C/C++ call or a function name in a CSV table to its implementation in VS Code. Hover over an engineering constant to see its value and jump to the header, XML/ARXML, or build report that records it.
+Jump from a C/C++ call or CSV function name to its implementation in VS Code. Open an included header, trace nested includes, and jump to functions in the active editor. Hover over engineering constants to see values from headers, XML/ARXML, and build reports.
 
 ## Install in VS Code
 
-1. Download [C Definition Navigator 0.3.0](skills/c-definition-navigator/assets/c-definition-navigator-0.3.0.vsix).
+1. Download [C Definition Navigator 0.4.0](skills/c-definition-navigator/assets/c-definition-navigator-0.4.0.vsix).
 2. Run **Extensions: Install from VSIX…** in the Command Palette and select the downloaded file.
 3. Open the folder containing both your source code and its configuration or generated build reports.
 
-Use **Ctrl+click** or **F12** on a function name or constant. On macOS, use **Cmd+click** or **F12**. VS Code shows the locations when more than one definition matches. For C/C++ calls, Navigator prefers a matching `static` function in the source file or a reachable header. From a CSV, Navigator can list file-local functions across the workspace.
+Use **Ctrl+click** or **F12** on an include path, function name, or constant. On macOS, use **Cmd+click** or **F12**. VS Code shows the locations when more than one definition matches. For C/C++ calls, Navigator prefers a matching `static` function in the source file or a reachable header. From a CSV, Navigator can list file-local functions across the workspace.
+
+## Explorer views
+
+- **Include Tree** shows the selected file's direct and nested includes. Right-click a source file and choose **Show Include Tree** to pin it as the root. Expand a header to see which files it includes. A header that recurs in the same branch is marked **Cycle**. Multiple matches can be expanded and opened individually.
+- **File Functions** follows the active C/C++ editor. Click a function to jump to its definition. Functions appear in source order with their line numbers.
+
+Quoted includes first try the including file's directory, followed by configured `systemConstants.includePaths` and workspace index matches. The tree shows literal include directives across conditional branches. Configure workspace search directories for your build layout in the [workspace settings guide](skills/c-definition-navigator/references/workspace-settings.md).
 
 ## Try the examples
 
@@ -18,6 +25,8 @@ Open [extension/demo](extension/demo) as a folder in VS Code.
 | --- | --- |
 | [Functions.csv](extension/demo/Functions.csv) | Ctrl+click `demo_scale` to open the implementation in `Helpers.c`. |
 | [Control.c](extension/demo/FC_Demo/Control.c) | Ctrl+click the call to `header_gain` to open its `static inline` definition in `Helpers.h`. |
+| [Control.c](extension/demo/FC_Demo/Control.c) | Ctrl+click `"Helpers.h"`, or expand `Helpers.h` in **Include Tree** to reach `detail/ScaleConfig.h`. |
+| [Control.c](extension/demo/FC_Demo/Control.c) | Choose `demo_control` under **File Functions** to jump to its definition. |
 | [Control.c](extension/demo/FC_Demo/Control.c) | Hover over `DEMO_BUILD_REVISION` to see `42` from the generated HTML report. |
 
 ## Use the optional Codex skill
@@ -36,4 +45,4 @@ The skill helps install the bundled VSIX, configure the workspace, and diagnose 
 
 ## 中文速览
 
-在 VS Code 里从 VSIX 安装扩展。打开工程根目录后，可从 C/C++ 或 CSV 跳转到函数实现，也可以悬停查看头文件、XML/ARXML 和编译报告里的常量。配套 Skill 可协助安装和排查。[中文使用说明](extension/README.md)
+在 VS Code 里从 VSIX 安装扩展。打开工程根目录后，可跳转到头文件和函数实现，或悬停查看工程常量。资源管理器里的 **Include Tree** 按层展示包含关系，**File Functions** 列出当前编辑器中的函数定义。[中文使用说明](extension/README.md)

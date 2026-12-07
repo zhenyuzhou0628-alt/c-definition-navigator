@@ -10,9 +10,16 @@
 - 识别常见 C 函数、AUTOSAR 中通过 `FUNC(...)` 写出的定义，以及部分 C++ 函数定义。索引从源码识别函数体，不求值预处理条件，也不做 C++ 重载推导或函数指针求值。项目已配置的 C/C++ 语言服务可以同时提供编译语义导航。
 - 可用 `systemConstants.functionInclude` 缩小索引范围，例如 `**/Source/**/*.{c,h}`。如果检索不到定义，请确认实现文件位于已打开的工程根目录内，同时符合文件筛选。
 
+## 头文件跳转与侧栏
+
+- 对着 `#include "xxx.h"` 或 `#include <xxx.h>` 中的文件名按 **Ctrl+点击** 或 **F12**，可跳到找到的头文件。若同名文件有多个，F12 可查看候选。
+- 在资源管理器右键某个源码文件，选择 **Show Include Tree**。侧栏的 **Include Tree** 以该文件为根，展开一项可查看它进一步包含的文件。递归循环和未解析的路径会标注出来。
+- 侧栏的 **File Functions** 按源码顺序列出当前编辑器的函数定义和行号，点击即可定位。
+- 工程使用额外的头文件目录时，把它们按搜索顺序填写在 `systemConstants.includePaths`，路径相对于工程根目录。包含树展示源码里的字面量指令，条件编译的分支都会显示。
+
 ## 安装与试用
 
-1. 在 VS Code 按 **Ctrl+Shift+P**，搜索 **Install from VSIX**（**从 VSIX 安装**），选择 `c-definition-navigator-0.3.0.vsix`。
+1. 在 VS Code 按 **Ctrl+Shift+P**，搜索 **Install from VSIX**（**从 VSIX 安装**），选择 `c-definition-navigator-0.4.0.vsix`。
 2. 用 **打开文件夹** 打开工程根目录。有多个工作区文件夹时，各文件夹独立索引，C 文件与对应的构建产物应放在同一个工作区文件夹下。
 3. 试用自带的 `demo` 时，请直接打开 `demo` 文件夹，再打开 `FC_Demo/Control.c`。例如在 `DEMO_BUILD_REVISION` 上悬停会显示 `42`，F12 会跳到 `bin/BuildReport.html` 中的名称。
 

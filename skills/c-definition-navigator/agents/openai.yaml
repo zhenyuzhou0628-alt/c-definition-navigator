@@ -1,4 +1,4 @@
 interface:
   display_name: "C Definition Navigator"
-  short_description: "Set up C, CSV, and ARXML navigation in VS Code"
-  default_prompt: "Use $c-definition-navigator to configure VS Code navigation for my C source, CSV function list, and generated configuration."
+  short_description: "Set up C header trees and function links in VS Code"
+  default_prompt: "Use $c-definition-navigator to set up header jumps, an include tree, and current-file functions in VS Code."

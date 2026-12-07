@@ -22,13 +22,14 @@ function fileKind(uri) {
 }
 
 function isCodeFile(uri) {
-    return /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)$/i.test(uri.path);
+    return /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inc|inl)$/i.test(uri.path);
 }
 
 class WorkspaceIndex {
-    constructor(folder, output) {
+    constructor(folder, output, onCodeChange) {
         this.folder = folder;
         this.output = output;
+        this.onCodeChange = onCodeChange;
         this.revision = 0;
         this.cache = new Map();
         const configuration = vscode.workspace.getConfiguration(section, folder.uri);
@@ -46,6 +47,7 @@ class WorkspaceIndex {
         const symbolMap = configuration.get('symbolMap');
         const prefixes = configuration.get('symbolPrefixes');
         const valueSet = configuration.get('arxmlValueSet');
+        const includePaths = configuration.get('includePaths');
         this.settings = {
             xmlRules: Array.isArray(rules) ? rules.filter(rule => rule
                 && ['element', 'name', 'value'].every(key => typeof rule[key] === 'string' && rule[key])) : [],
@@ -55,6 +57,11 @@ class WorkspaceIndex {
                 : {},
             symbolPrefixes: Array.isArray(prefixes) ? prefixes.filter(prefix => typeof prefix === 'string') : [],
             arxmlValueSet: typeof valueSet === 'string' ? valueSet.trim() : '',
+            includePaths: Array.isArray(includePaths) ? includePaths
+                .filter(dir => typeof dir === 'string' && dir.trim())
+                .map(dir => dir.trim().replaceAll('\\', '/'))
+                .filter(dir => !/^(?:\/|[A-Za-z]:)/.test(dir) && !dir.split('/').includes('..'))
+                .map(dir => vscode.Uri.joinPath(folder.uri, dir).toString()) : [],
         };
         this.watchers = this.patterns.map(([pattern]) => {
             const watcher = vscode.workspace.createFileSystemWatcher(pattern);
@@ -70,6 +77,9 @@ class WorkspaceIndex {
         if (membershipChanged || !this.inventory || this.inventory.has(key)) {
             this.cache.delete(key);
             this.revision++;
+            if (isCodeFile(uri)) {
+                this.onCodeChange?.();
+            }
         }
         if (membershipChanged) {
             this.inventory = undefined;
@@ -135,7 +145,8 @@ class WorkspaceIndex {
             const constants = kind
                 ? parseDefinitions(text, kind, this.settings.xmlRules)
                 : { definitions: [], assignments: [], sets: [] };
-            return { ...constants, code: scanCode ? indexCode(text) : undefined };
+            const code = scanCode || kind === 'header' ? indexCode(text) : undefined;
+            return { ...constants, code: scanCode ? code : code && { includes: code.includes, functions: [] } };
         } catch (error) {
             this.output.appendLine(`跳过 ${vscode.workspace.asRelativePath(uri)}：${error.message}`);
             return undefined;

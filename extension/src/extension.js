@@ -3,10 +3,19 @@
 const vscode = require('vscode');
 const { WorkspaceIndex, section, fileKind, isCodeFile } = require('./workspace-index');
 const { findDefinitions, assignedValues, identifier } = require('./definitions');
-const { functionReference, findFunctions } = require('./functions');
+const { documentCode, functionReference, findFunctions } = require('./functions');
+const { IncludeTree, FileFunctions } = require('./views');
 
 const languages = ['c', 'cpp'];
 const maxHoverRows = 8;
+
+function isCodeDocument(document) {
+    return languages.includes(document.languageId) || isCodeFile(document.uri);
+}
+
+function includeRange(document, include) {
+    return new vscode.Range(document.positionAt(include.start), document.positionAt(include.end));
+}
 
 function shortText(value, length = 220) {
     const singleLine = value.replace(/\s+/g, ' ');
@@ -87,6 +96,10 @@ function activate(context) {
     const output = vscode.window.createOutputChannel('工程常量导航');
     const indexes = new Map();
     const selector = languages.map(language => ({ language }));
+    const codeSelector = [...selector, { pattern: '**/*.[iI][nN][cClL]' }];
+    const includeTree = new IncludeTree(indexFor, output);
+    const fileFunctions = new FileFunctions(isCodeDocument);
+    const treeView = vscode.window.createTreeView('systemConstants.includeTree', { treeDataProvider: includeTree });
 
     function indexFor(uri) {
         const folder = vscode.workspace.getWorkspaceFolder(uri);
@@ -95,7 +108,7 @@ function activate(context) {
         }
         const key = folder.uri.toString();
         if (!indexes.has(key)) {
-            indexes.set(key, new WorkspaceIndex(folder, output));
+            indexes.set(key, new WorkspaceIndex(folder, output, () => includeTree.refresh()));
         }
         return indexes.get(key);
     }
@@ -105,6 +118,7 @@ function activate(context) {
             index.dispose();
         }
         indexes.clear();
+        includeTree.refresh();
     }
 
     async function resolve(document, position, token, searchFunctions = false) {
@@ -127,7 +141,9 @@ function activate(context) {
                 return undefined;
             }
             const settings = workspaceIndex.settings;
-            const functions = reference ? findFunctions(index, reference, document.uri.toString(), fromCsv) : [];
+            const functions = reference
+                ? findFunctions(index, reference, document.uri.toString(), fromCsv, settings.includePaths)
+                : [];
             const definitions = functions.length || fromCsv ? functions : findDefinitions(index, symbol, settings);
             return definitions.length ? { range, symbol, index, settings, definitions } : undefined;
         } catch (error) {
@@ -144,9 +160,37 @@ function activate(context) {
         }
     }
 
+    async function includeTargets(document, includes, token) {
+        const project = indexFor(document.uri);
+        if (!project || !includes.length || token.isCancellationRequested) {
+            return [];
+        }
+        try {
+            const index = await project.load();
+            if (!token.isCancellationRequested) {
+                const uri = document.uri.toString();
+                return includes.map(include => index.includeLookup.resolve(uri, include, project.settings.includePaths));
+            }
+        } catch (error) {
+            output.appendLine(`Include lookup · ${document.uri.path} · ${error.message}`);
+        }
+        return [];
+    }
+
+    function followEditor(editor) {
+        includeTree.follow(editor?.document.uri);
+        fileFunctions.follow(editor?.document);
+    }
+
+    followEditor(vscode.window.activeTextEditor);
     context.subscriptions.push(
         output,
         { dispose: resetIndexes },
+        includeTree,
+        fileFunctions,
+        treeView,
+        vscode.window.registerTreeDataProvider('systemConstants.fileFunctions', fileFunctions),
+        vscode.window.onDidChangeActiveTextEditor(followEditor),
         vscode.workspace.onDidChangeWorkspaceFolders(resetIndexes),
         vscode.workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration(section)) {
@@ -156,6 +200,12 @@ function activate(context) {
         vscode.workspace.onDidChangeTextDocument(event => {
             if (event.contentChanges.length) {
                 invalidateDocument(event.document);
+                if (fileFunctions.document === event.document) {
+                    fileFunctions.refresh();
+                }
+                if (includeTree.root?.uri.toString() === event.document.uri.toString()) {
+                    includeTree.refresh();
+                }
             }
         }),
         vscode.workspace.onDidSaveTextDocument(invalidateDocument),
@@ -166,8 +216,31 @@ function activate(context) {
                 return result ? hoverFor(result) : undefined;
             },
         }),
-        vscode.languages.registerDefinitionProvider([...selector, { pattern: '**/*.[cC][sS][vV]' }], {
+        vscode.languages.registerDocumentLinkProvider(codeSelector, {
+            async provideDocumentLinks(document, token) {
+                const { includes } = documentCode(document);
+                const targets = await includeTargets(document, includes, token);
+                return targets.flatMap((uris, index) => uris.length === 1
+                    ? [new vscode.DocumentLink(includeRange(document, includes[index]), vscode.Uri.parse(uris[0]))]
+                    : []);
+            },
+        }),
+        vscode.languages.registerDefinitionProvider([...codeSelector, { pattern: '**/*.[cC][sS][vV]' }], {
             async provideDefinition(document, position, token) {
+                if (isCodeDocument(document) && /["<>]/.test(document.lineAt(position).text)) {
+                    const offset = document.offsetAt(position);
+                    const include = documentCode(document).includes.find(row => row.start <= offset && offset < row.end);
+                    if (include) {
+                        const [uris = []] = await includeTargets(document, [include], token);
+                        const start = new vscode.Position(0, 0);
+                        const range = new vscode.Range(start, start);
+                        const originSelectionRange = includeRange(document, include);
+                        return uris.map(uri => ({
+                            originSelectionRange, targetUri: vscode.Uri.parse(uri),
+                            targetRange: range, targetSelectionRange: range,
+                        }));
+                    }
+                }
                 const result = await resolve(document, position, token, true);
                 if (!result) {
                     return undefined;
@@ -213,6 +286,15 @@ function activate(context) {
                 }
             }
         }),
+        vscode.commands.registerCommand('systemConstants.showIncludeTree', async uri => {
+            const source = uri ?? vscode.window.activeTextEditor?.document.uri;
+            if (!source || !isCodeFile(source) || !indexFor(source)) {
+                vscode.window.showInformationMessage('Open a C/C++ file from the workspace to see its include tree.');
+                return;
+            }
+            const root = includeTree.setRoot(source);
+            await treeView.reveal(root, { focus: true, select: false, expand: 1 });
+        }),
         vscode.commands.registerCommand('systemConstants.rebuildIndex', async () => {
             const folders = vscode.workspace.workspaceFolders ?? [];
             if (!folders.length) {
@@ -232,6 +314,7 @@ function activate(context) {
                     const constants = rebuilt.reduce((total, index) => total + index.byName.size, 0);
                     const functions = rebuilt.reduce((total, index) => total + index.functions.size, 0);
                     vscode.window.showInformationMessage(`工程索引已更新，找到 ${constants} 个常量名和 ${functions} 个函数名。`);
+                    includeTree.refresh();
                 });
             } catch (error) {
                 output.appendLine(error.message);

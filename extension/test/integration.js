@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const vscode = require('vscode');
 const { setTimeout } = require('node:timers/promises');
 
@@ -42,6 +43,53 @@ async function run() {
     assert.deepEqual(await functionTargets(source, 'header_gain', true), ['Helpers.h']);
 
     const position = symbol => source.positionAt(source.getText().indexOf(symbol) + 1);
+    const helperUri = vscode.Uri.joinPath(root, 'FC_Demo', 'Helpers.h');
+    const configUri = vscode.Uri.joinPath(root, 'FC_Demo', 'detail', 'ScaleConfig.h');
+    const helper = await vscode.workspace.openTextDocument(helperUri);
+    const fromInclude = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', sourceUri, position('Helpers.h'));
+    assert.ok(fromInclude.some(link => (link.targetUri ?? link.uri).toString() === helperUri.toString()));
+    const nestedOffset = helper.getText().indexOf('detail/ScaleConfig.h');
+    const nested = await vscode.commands.executeCommand('vscode.executeLinkProvider', helperUri);
+    assert.ok(nested.some(link => link.target?.toString() === configUri.toString()
+        && link.range.contains(helper.positionAt(nestedOffset + 'detail'.length))));
+    await vscode.commands.executeCommand('systemConstants.showIncludeTree', sourceUri);
+
+    const { IncludeTree, FileFunctions } = require(path.join(extension.extensionPath, 'src/views.js'));
+    const { WorkspaceIndex } = require(path.join(extension.extensionPath, 'src/workspace-index.js'));
+    const index = new WorkspaceIndex(vscode.workspace.workspaceFolders[0], { appendLine() {} });
+    const includes = new IncludeTree(() => index, { appendLine() {} });
+    const functions = new FileFunctions(document => ['c', 'cpp'].includes(document.languageId));
+    try {
+        const pinned = includes.setRoot(sourceUri);
+        const helpers = (await includes.getChildren(pinned)).find(item => item.label === 'Helpers.h');
+        const scale = (await includes.getChildren(helpers)).find(item => item.label === 'detail/ScaleConfig.h');
+        const control = (await includes.getChildren(scale)).find(item => item.label === '../Control.h');
+        assert.equal(scale.uri.toString(), configUri.toString());
+        assert.equal(control.uri.path.split('/').at(-1), 'Control.h');
+        assert.equal(includes.getParent(scale), helpers);
+        includes.follow(vscode.Uri.joinPath(root, 'FC_Demo', 'Helpers.c'));
+        assert.equal((await includes.getChildren())[0], pinned);
+        const cycle = includes.target(helperUri.toString(), helpers.label, 'cycle', scale, await index.load());
+        assert.equal(includes.getTreeItem(cycle).description, 'Cycle');
+        assert.deepEqual(await includes.getChildren(cycle), []);
+
+        functions.follow(source);
+        assert.deepEqual(functions.getChildren().map(element => functions.getTreeItem(element).label),
+            ['local_gain', 'demo_control']);
+        functions.follow(helper);
+        const entries = functions.getChildren();
+        assert.equal(entries.length, 1);
+        assert.equal(helper.getText(entries[0].range), 'header_gain');
+        const command = functions.getTreeItem(entries[0]).command;
+        await vscode.commands.executeCommand(command.command, ...command.arguments);
+        assert.equal(vscode.window.activeTextEditor.document.uri.toString(), helperUri.toString());
+        assert.equal(vscode.window.activeTextEditor.document.getText(vscode.window.activeTextEditor.selection), 'header_gain');
+    } finally {
+        functions.dispose();
+        includes.dispose();
+        index.dispose();
+    }
+
     const hover = async symbol => {
         const result = await vscode.commands.executeCommand('vscode.executeHoverProvider', sourceUri, position(symbol));
         return result.flatMap(hover => hover.contents).map(content => content.value ?? content)

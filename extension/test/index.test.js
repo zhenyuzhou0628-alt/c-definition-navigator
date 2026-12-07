@@ -7,6 +7,7 @@ const { test } = require('node:test');
 const { parseDefinitions, createIndex, findDefinitions, assignedValues } = require('../src/definitions');
 const { decodeXml } = require('../src/xml');
 const { indexCode, functionReference, findFunctions } = require('../src/functions');
+const { IncludeLookup, reachableFiles } = require('../src/includes');
 
 function fixture(name) {
     return readFileSync(path.join(__dirname, '..', 'demo', name), 'utf8');
@@ -152,4 +153,45 @@ test('recognizes text report names and C calls outside comments and strings', ()
         const start = text.indexOf('Example');
         assert.deepEqual(functionReference(text, start, start + 'Example'.length, fromCsv), expected, text);
     }
+});
+
+test('indexes literal include ranges, including continued directives and relative paths', () => {
+    const source = [
+        '/* #include "fake.h" */',
+        '  #  include "detail/Config.h"',
+        '#include /* build header */ \\',
+        '    <generated/Types.h>',
+        '#include SYSTEM_HEADER',
+        'const char *text = R"(#include "not_a_directive.h")";',
+    ].join('\r\n');
+    const { includes } = indexCode(source);
+    assert.deepEqual(includes.map(row => row.name), ['detail/Config.h', 'generated/Types.h']);
+    assert.deepEqual(includes.map(row => source.slice(row.start, row.end)), ['"detail/Config.h"', '<generated/Types.h>']);
+});
+
+test('resolves quoted includes relative to their source, then searches configured folders in order', () => {
+    const source = 'file:///project/src/Main.c';
+    const local = 'file:///project/src/Config.h';
+    const api = 'file:///project/include/Config.h';
+    const generated = 'file:///project/generated/Config.h';
+    const lookup = new IncludeLookup([source, local, api, generated]);
+    const paths = ['file:///project/generated', 'file:///project/include'];
+    assert.deepEqual(lookup.resolve(source, { name: 'Config.h', quoted: true }, paths), [local]);
+    assert.deepEqual(lookup.resolve(source, { name: 'Config.h', quoted: false }, paths), [generated]);
+    assert.deepEqual(lookup.resolve(source, { name: '../include/Config.h', quoted: true }, paths), [api]);
+    assert.deepEqual(lookup.resolve(source, { name: 'Config.h', quoted: false }), [generated, api, local]);
+    assert.deepEqual(lookup.resolve(source, { name: 'Missing.h', quoted: true }), []);
+});
+
+test('follows transitive include references once when a guarded header recurs', () => {
+    const root = 'file:///project/Main.c';
+    const first = 'file:///project/First.h';
+    const second = 'file:///project/Second.h';
+    const files = [
+        [root, '#include "First.h"'],
+        [first, '#include "Second.h"'],
+        [second, '#include "First.h"\n#include "Missing.h"'],
+    ];
+    const index = createIndex(files.map(([uri, text]) => [uri, { definitions: [], assignments: [], sets: [], code: indexCode(text) }]));
+    assert.deepEqual([...reachableFiles(index, root)], [root, first, second]);
 });
