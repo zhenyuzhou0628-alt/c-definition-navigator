@@ -1,13 +1,59 @@
 'use strict';
 
 const vscode = require('vscode');
+const { posix: path } = require('node:path');
 const { WorkspaceIndex, section, fileKind, isCodeFile } = require('./workspace-index');
-const { findDefinitions, assignedValues, identifier } = require('./definitions');
+const { findDefinitions, assignedValues, identifier, parseDefinitions, runnableLinks } = require('./definitions');
 const { documentCode, functionReference, findFunctions } = require('./functions');
 const { IncludeTree, FileFunctions } = require('./views');
+const { Relationships, referencesAt, callsAt, selectionAt, locationAt } = require('./relationships');
 
 const languages = ['c', 'cpp'];
 const maxHoverRows = 8;
+const xmlRunnables = new WeakMap();
+
+function isArxml(uri) {
+    return /\.arxml$/i.test(uri.path);
+}
+
+function runnableAt(document, position) {
+    let cached = xmlRunnables.get(document);
+    if (cached?.version !== document.version) {
+        try {
+            cached = { version: document.version, runnables: parseDefinitions(document.getText(), 'xml').runnables };
+        } catch {
+            cached = { version: document.version, runnables: [] };
+        }
+        xmlRunnables.set(document, cached);
+    }
+    const offset = document.offsetAt(position);
+    return cached.runnables.find(record =>
+        (record.offset <= offset && offset < record.offset + record.selectionLength)
+        || (record.shortOffset <= offset && offset < record.shortOffset + record.shortName.length));
+}
+
+function projectPath(value) {
+    if (typeof value !== 'string' || !value.trim()) return undefined;
+    const candidate = value.trim().replaceAll('\\', '/');
+    if (/^(?:\/|[A-Za-z]:)/.test(candidate)) return undefined;
+    const relative = path.normalize(candidate);
+    return relative === '..' || relative.startsWith('../') ? undefined : relative;
+}
+
+function traceProfiles(source, folder, configured) {
+    const relative = path.relative(folder.uri.path, source.path);
+    const compare = name => process.platform === 'win32' ? name.toLowerCase() : name;
+    const profiles = [];
+    for (const entry of Array.isArray(configured) ? configured : []) {
+        if (!entry || typeof entry.name !== 'string' || !entry.name.trim()) continue;
+        const from = projectPath(entry.source);
+        const trace = projectPath(entry.trace);
+        const directory = projectPath(entry.directory ?? '.');
+        if (!from || compare(from) !== compare(relative) || !trace || trace === '.' || !directory) continue;
+        profiles.push({ name: entry.name, trace, directory, folder });
+    }
+    return profiles;
+}
 
 function isCodeDocument(document) {
     return languages.includes(document.languageId) || isCodeFile(document.uri);
@@ -99,7 +145,9 @@ function activate(context) {
     const codeSelector = [...selector, { pattern: '**/*.[iI][nN][cClL]' }];
     const includeTree = new IncludeTree(indexFor, output);
     const fileFunctions = new FileFunctions(isCodeDocument);
+    const relationships = new Relationships();
     const treeView = vscode.window.createTreeView('systemConstants.includeTree', { treeDataProvider: includeTree });
+    const relationshipView = vscode.window.createTreeView('systemConstants.relationships', { treeDataProvider: relationships });
 
     function indexFor(uri) {
         const folder = vscode.workspace.getWorkspaceFolder(uri);
@@ -182,13 +230,52 @@ function activate(context) {
         fileFunctions.follow(editor?.document);
     }
 
+    async function revealRelationships() {
+        await relationshipView.reveal(relationships.root, { focus: true, select: false, expand: 1 });
+    }
+
+    function editorTarget(uri, position) {
+        const editor = vscode.window.activeTextEditor;
+        const source = uri instanceof vscode.Uri ? uri : editor?.document.uri;
+        if (!source) return undefined;
+        const current = editor?.document.uri.toString() === source.toString() ? editor.selection.active : undefined;
+        return { uri: source, position: position ?? current ?? new vscode.Position(0, 0) };
+    }
+
+    async function treeFor(mode, uri) {
+        const source = uri ?? vscode.window.activeTextEditor?.document.uri;
+        const folder = source && vscode.workspace.getWorkspaceFolder(source);
+        if (!folder || !isCodeFile(source)) {
+            vscode.window.showInformationMessage('Open a C/C++ file from the workspace to see its include tree.');
+            return;
+        }
+        let build;
+        if (mode === 'build') {
+            const list = traceProfiles(source, folder, vscode.workspace.getConfiguration(section, source).get('buildIncludeTraces'));
+            if (!list.length) {
+                vscode.window.showInformationMessage('Add a trace for this source in systemConstants.buildIncludeTraces.');
+                return;
+            }
+            const pick = list.length === 1 ? { profile: list[0] } : await vscode.window.showQuickPick(
+                list.map(profile => ({ label: profile.name, description: profile.trace, profile })),
+                { placeHolder: 'Choose a build target' },
+            );
+            if (!pick) return;
+            build = pick.profile;
+        }
+        const root = includeTree.setRoot(source, true, mode, build);
+        await treeView.reveal(root, { focus: true, select: false, expand: 1 });
+    }
+
     followEditor(vscode.window.activeTextEditor);
     context.subscriptions.push(
         output,
         { dispose: resetIndexes },
         includeTree,
         fileFunctions,
+        relationships,
         treeView,
+        relationshipView,
         vscode.window.registerTreeDataProvider('systemConstants.fileFunctions', fileFunctions),
         vscode.window.onDidChangeActiveTextEditor(followEditor),
         vscode.workspace.onDidChangeWorkspaceFolders(resetIndexes),
@@ -225,8 +312,20 @@ function activate(context) {
                     : []);
             },
         }),
-        vscode.languages.registerDefinitionProvider([...codeSelector, { pattern: '**/*.[cC][sS][vV]' }], {
+        vscode.languages.registerDefinitionProvider([
+            ...codeSelector, { pattern: '**/*.[cC][sS][vV]' }, { pattern: '**/*.[aA][rR][xX][mM][lL]' },
+        ], {
             async provideDefinition(document, position, token) {
+                if (isArxml(document.uri)) {
+                    const record = runnableAt(document, position);
+                    const project = indexFor(document.uri);
+                    if (!record || !project) return [];
+                    const index = await project.load();
+                    if (token.isCancellationRequested) return [];
+                    const range = selectionAt(document, position)?.range;
+                    return (await Promise.all(runnableLinks(index, record.name).implementations
+                        .map(row => toLink(row, range, output)))).filter(Boolean);
+                }
                 if (isCodeDocument(document) && /["<>]/.test(document.lineAt(position).text)) {
                     const offset = document.offsetAt(position);
                     const include = documentCode(document).includes.find(row => row.start <= offset && offset < row.end);
@@ -286,14 +385,50 @@ function activate(context) {
                 }
             }
         }),
-        vscode.commands.registerCommand('systemConstants.showIncludeTree', async uri => {
-            const source = uri ?? vscode.window.activeTextEditor?.document.uri;
-            if (!source || !isCodeFile(source) || !indexFor(source)) {
-                vscode.window.showInformationMessage('Open a C/C++ file from the workspace to see its include tree.');
-                return;
-            }
-            const root = includeTree.setRoot(source);
-            await treeView.reveal(root, { focus: true, select: false, expand: 1 });
+        vscode.commands.registerCommand('systemConstants.showIncludeTree', uri => treeFor('source', uri)),
+        vscode.commands.registerCommand('systemConstants.showIncludedBy', uri => treeFor('reverse', uri)),
+        vscode.commands.registerCommand('systemConstants.showBuildIncludeTree', uri => treeFor('build', uri)),
+        vscode.commands.registerCommand('systemConstants.openIncludeSite', async (uri, include) => {
+            const document = await vscode.workspace.openTextDocument(uri);
+            await vscode.window.showTextDocument(document, { selection: includeRange(document, include) });
+        }),
+        vscode.commands.registerCommand('systemConstants.findReferences', async (uri, position) => {
+            const target = editorTarget(uri, position);
+            const project = target && indexFor(target.uri);
+            if (!project) return;
+            const document = await vscode.workspace.openTextDocument(target.uri);
+            const result = await vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification, title: 'Finding references', cancellable: true,
+            }, (_, token) => referencesAt(project, document, target.position, token));
+            if (!result) return;
+            relationships.setLocations(result.title, result.locations);
+            await revealRelationships();
+        }),
+        vscode.commands.registerCommand('systemConstants.showCallHierarchy', async (uri, position) => {
+            const target = editorTarget(uri, position);
+            const project = target && indexFor(target.uri);
+            if (!project) return;
+            const document = await vscode.workspace.openTextDocument(target.uri);
+            await relationships.setCalls(await callsAt(project, document, target.position));
+            await revealRelationships();
+        }),
+        vscode.commands.registerCommand('systemConstants.showRunnableLinks', async (uri, position) => {
+            const target = editorTarget(uri, position);
+            const project = target && indexFor(target.uri);
+            if (!project) return;
+            const document = await vscode.workspace.openTextDocument(target.uri);
+            const runnable = isArxml(document.uri) ? runnableAt(document, target.position) : undefined;
+            const name = runnable?.name ?? selectionAt(document, target.position)?.name;
+            if (!name) return;
+            const index = await project.load();
+            const { models, generated, implementations } = runnableLinks(index, name);
+            const rows = [...models, ...generated, ...implementations];
+            const locations = await Promise.all(rows.map(async row => ({
+                ...await locationAt(row.uri, row.offset, row.selectionLength),
+                label: row.path ?? (implementations.includes(row) ? 'C implementation · ' : 'Generated alias · ') + row.name,
+            })));
+            relationships.setLocations(`Runnable Links · ${name}`, locations);
+            await revealRelationships();
         }),
         vscode.commands.registerCommand('systemConstants.rebuildIndex', async () => {
             const folders = vscode.workspace.workspaceFolders ?? [];
@@ -324,4 +459,4 @@ function activate(context) {
     );
 }
 
-module.exports = { activate };
+module.exports = { activate, traceProfiles };

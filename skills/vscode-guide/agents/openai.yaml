@@ -1,0 +1,4 @@
+interface:
+  display_name: "VSCode-Guide"
+  short_description: "Navigate C/C++ builds and AUTOSAR in VS Code"
+  default_prompt: "Use $vscode-guide to set up call hierarchy, include tracing, and AUTOSAR Runnable navigation in my VS Code workspace."

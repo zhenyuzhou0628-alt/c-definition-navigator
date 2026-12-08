@@ -129,19 +129,7 @@ class WorkspaceIndex {
     async read(file, openDocument) {
         const { uri, kind, scanCode } = file;
         try {
-            let text;
-            if (openDocument?.isDirty) {
-                text = openDocument.getText();
-                if (Buffer.byteLength(text, 'utf-8') > maxFileBytes) {
-                    throw new Error('文件超过 32 MiB');
-                }
-            } else {
-                const stat = await vscode.workspace.fs.stat(uri);
-                if (stat.size > maxFileBytes) {
-                    throw new Error('文件超过 32 MiB');
-                }
-                text = decodeXml(await vscode.workspace.fs.readFile(uri));
-            }
+            const text = await readSource(uri, openDocument);
             const constants = kind
                 ? parseDefinitions(text, kind, this.settings.xmlRules)
                 : { definitions: [], assignments: [], sets: [] };
@@ -192,4 +180,15 @@ class WorkspaceIndex {
     }
 }
 
-module.exports = { WorkspaceIndex, section, fileKind, isCodeFile };
+async function readSource(uri, openDocument) {
+    if (openDocument?.isDirty) {
+        const text = openDocument.getText();
+        if (Buffer.byteLength(text, 'utf-8') > maxFileBytes) throw new Error('文件超过 32 MiB');
+        return text;
+    }
+    const stat = await vscode.workspace.fs.stat(uri);
+    if (stat.size > maxFileBytes) throw new Error('文件超过 32 MiB');
+    return decodeXml(await vscode.workspace.fs.readFile(uri));
+}
+
+module.exports = { WorkspaceIndex, section, fileKind, isCodeFile, readSource };

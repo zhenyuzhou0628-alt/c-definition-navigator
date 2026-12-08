@@ -1,13 +1,17 @@
 {
   "name": "system-constants",
-  "displayName": "C Definition Navigator",
-  "description": "Navigate C/C++ definitions, header includes, include trees, and engineering constants in VS Code.",
-  "version": "0.4.0",
+  "displayName": "VSCode-Guide",
+  "description": "Navigate embedded C/C++ projects with call and include trees, build traces, and AUTOSAR Runnable links.",
+  "version": "0.5.0",
   "publisher": "local-engineering",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages", "Other"],
   "main": "./src/extension.js",
-  "activationEvents": ["onLanguage:c", "onLanguage:cpp", "onLanguage:csv", "workspaceContains:**/*.[cC][sS][vV]"],
+  "activationEvents": [
+    "onLanguage:c", "onLanguage:cpp", "onLanguage:csv",
+    "workspaceContains:**/*.[cC][sS][vV]",
+    "workspaceContains:**/*.[aA][rR][xX][mM][lL]"
+  ],
   "capabilities": {
     "untrustedWorkspaces": { "supported": true },
     "virtualWorkspaces": { "supported": false }
@@ -21,29 +25,36 @@
       {
         "command": "systemConstants.showIncludeTree",
         "title": "Show Include Tree",
-        "category": "C Definition Navigator"
+        "category": "VSCode-Guide"
       },
+      { "command": "systemConstants.showIncludedBy", "title": "Show Included By", "category": "VSCode-Guide" },
+      { "command": "systemConstants.showBuildIncludeTree", "title": "Show Build Include Tree", "category": "VSCode-Guide" },
+      { "command": "systemConstants.findReferences", "title": "Find References", "category": "VSCode-Guide" },
+      { "command": "systemConstants.showCallHierarchy", "title": "Show Call Hierarchy", "category": "VSCode-Guide" },
+      { "command": "systemConstants.showRunnableLinks", "title": "Show Runnable Links", "category": "VSCode-Guide" },
       {
         "command": "systemConstants.openDefinition",
         "title": "跳转到常量来源",
-        "category": "工程常量导航",
+        "category": "VSCode-Guide",
         "enablement": "editorLangId == c || editorLangId == cpp"
       },
       {
         "command": "systemConstants.rebuildIndex",
         "title": "重建工程索引",
-        "category": "工程常量导航"
+        "category": "VSCode-Guide"
       }
     ],
     "views": {
       "explorer": [
         { "id": "systemConstants.includeTree", "name": "Include Tree" },
-        { "id": "systemConstants.fileFunctions", "name": "File Functions" }
+        { "id": "systemConstants.fileFunctions", "name": "File Functions" },
+        { "id": "systemConstants.relationships", "name": "Code Relationships" }
       ]
     },
     "viewsWelcome": [
       { "view": "systemConstants.includeTree", "contents": "Open a C/C++ source file or run Show Include Tree." },
-      { "view": "systemConstants.fileFunctions", "contents": "Open a C/C++ file to see its function definitions." }
+      { "view": "systemConstants.fileFunctions", "contents": "Open a C/C++ file to see its function definitions." },
+      { "view": "systemConstants.relationships", "contents": "Use Find References, Show Call Hierarchy, or Show Runnable Links on a symbol." }
     ],
     "menus": {
       "explorer/context": [
@@ -51,7 +62,9 @@
           "command": "systemConstants.showIncludeTree",
           "when": "resourceExtname =~ /\\.(c|cc|cpp|cxx|h|hh|hpp|hxx|inc|inl)$/i",
           "group": "navigation"
-        }
+        },
+        { "command": "systemConstants.showIncludedBy", "when": "resourceExtname =~ /\\.(h|hh|hpp|hxx|inc|inl)$/i", "group": "navigation" },
+        { "command": "systemConstants.showBuildIncludeTree", "when": "resourceExtname =~ /\\.(c|cc|cpp|cxx)$/i", "group": "navigation" }
       ],
       "editor/context": [
         {
@@ -63,11 +76,26 @@
           "command": "systemConstants.openDefinition",
           "when": "editorLangId == c || editorLangId == cpp",
           "group": "navigation@25"
+        },
+        {
+          "command": "systemConstants.findReferences",
+          "when": "editorLangId == c || editorLangId == cpp",
+          "group": "navigation@26"
+        },
+        {
+          "command": "systemConstants.showCallHierarchy",
+          "when": "editorLangId == c || editorLangId == cpp",
+          "group": "navigation@27"
+        },
+        {
+          "command": "systemConstants.showRunnableLinks",
+          "when": "editorLangId == c || editorLangId == cpp || resourceExtname =~ /\\.arxml$/i",
+          "group": "navigation@28"
         }
       ]
     },
     "configuration": {
-      "title": "工程常量导航",
+      "title": "VSCode-Guide",
       "properties": {
         "systemConstants.include": {
           "type": "string",
@@ -93,6 +121,23 @@
           "default": [],
           "scope": "resource",
           "description": "按顺序搜索的头文件目录，相对于当前工程根目录。带引号的 include 会先查找引用文件所在目录。"
+        },
+        "systemConstants.buildIncludeTraces": {
+          "type": "array",
+          "default": [],
+          "scope": "resource",
+          "description": "GCC/Clang -H traces by build target and translation unit. Paths are relative to the workspace.",
+          "items": {
+            "type": "object",
+            "required": ["name", "source", "trace"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "source": { "type": "string", "minLength": 1 },
+              "trace": { "type": "string", "minLength": 1 },
+              "directory": { "type": "string", "default": "." }
+            }
+          }
         },
         "systemConstants.exclude": {
           "type": "string",

@@ -85,6 +85,10 @@ function indexCode(text) {
     let parens = 0;
     let hiddenBraces = 0;
     let tooLong = false;
+    let currentFunction;
+    let previous;
+    let beforePrevious;
+    let qualifier;
     for (const token of cTokens(text)) {
         const { value } = token;
         if (value.trimStart().startsWith('#')) {
@@ -93,8 +97,23 @@ function indexCode(text) {
                 includes.push(include);
             }
         } else if (hiddenBraces) {
+            if (currentFunction && value === '(' && identifier.test(previous?.value ?? '')
+                && !nonFunctionNames.has(previous.value) && !['.', '->'].includes(beforePrevious?.value)) {
+                currentFunction.calls.push({ name: previous.value, qualifier, offset: previous.offset });
+            }
+            if (value === '::') {
+                const prefix = beforePrevious?.value === '::' ? qualifier ?? '' : '';
+                qualifier = identifier.test(previous?.value ?? '') ? prefix + previous.value + '::' : '';
+            } else if (previous?.value !== '::') {
+                qualifier = undefined;
+            }
+            beforePrevious = previous;
+            previous = token;
             if (value === '{') hiddenBraces++;
-            if (value === '}') hiddenBraces--;
+            if (value === '}' && --hiddenBraces === 0) {
+                if (currentFunction) currentFunction.bodyEnd = token.offset + 1;
+                currentFunction = undefined;
+            }
         } else if (value === '{' && parens === 0) {
             const words = prefix.map(token => token.value);
             const namespace = words[0] === 'inline' ? words.slice(1) : words;
@@ -107,8 +126,12 @@ function indexCode(text) {
                 const definition = !tooLong && functionAtBrace(prefix, namespaces);
                 if (definition) {
                     definition.internal ||= internalDeclarations.has(definition.qualifiedName);
+                    definition.calls = [];
+                    definition.bodyEnd = text.length;
                     functions.push(definition);
                 }
+                currentFunction = definition || undefined;
+                previous = beforePrevious = qualifier = undefined;
                 hiddenBraces = 1;
             }
             prefix = [];

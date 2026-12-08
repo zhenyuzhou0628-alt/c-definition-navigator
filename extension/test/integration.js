@@ -55,10 +55,14 @@ async function run() {
     await vscode.commands.executeCommand('systemConstants.showIncludeTree', sourceUri);
 
     const { IncludeTree, FileFunctions } = require(path.join(extension.extensionPath, 'src/views.js'));
+    const { callsAt, referencesAt, Relationships } = require(path.join(extension.extensionPath, 'src/relationships.js'));
+    const { traceProfiles } = require(path.join(extension.extensionPath, 'src/extension.js'));
     const { WorkspaceIndex } = require(path.join(extension.extensionPath, 'src/workspace-index.js'));
-    const index = new WorkspaceIndex(vscode.workspace.workspaceFolders[0], { appendLine() {} });
+    const folder = vscode.workspace.workspaceFolders[0];
+    const index = new WorkspaceIndex(folder, { appendLine() {} });
     const includes = new IncludeTree(() => index, { appendLine() {} });
     const functions = new FileFunctions(document => ['c', 'cpp'].includes(document.languageId));
+    const relationships = new Relationships();
     try {
         const pinned = includes.setRoot(sourceUri);
         const helpers = (await includes.getChildren(pinned)).find(item => item.label === 'Helpers.h');
@@ -73,6 +77,41 @@ async function run() {
         assert.equal(includes.getTreeItem(cycle).description, 'Cycle');
         assert.deepEqual(await includes.getChildren(cycle), []);
 
+        const reverse = includes.setRoot(helperUri, true, 'reverse');
+        const includers = await includes.getChildren(reverse);
+        assert.deepEqual(includers.map(item => item.label).sort(), ['Control.c', 'Helpers.c']);
+        assert.equal(includes.getTreeItem(includers[0]).command.command, 'systemConstants.openIncludeSite');
+        await vscode.commands.executeCommand('systemConstants.showIncludedBy', helperUri);
+
+        const probe = vscode.Uri.joinPath(root, 'FC_Demo', 'VariantProbe.c');
+        const configured = vscode.workspace.getConfiguration('systemConstants', probe).get('buildIncludeTraces');
+        const [bench, road] = traceProfiles(probe, folder, configured);
+        const benchNodes = await includes.getChildren(includes.setRoot(probe, true, 'build', bench));
+        assert.deepEqual(benchNodes.map(item => item.label), ['Control.h']);
+        const roadNodes = await includes.getChildren(includes.setRoot(probe, true, 'build', road));
+        assert.deepEqual(roadNodes.map(item => item.label), ['ScaleConfig.h']);
+        assert.equal((await includes.getChildren(roadNodes[0]))[0].label, 'Control.h');
+        assert.equal(roadNodes[0].uri.toString(), configUri.toString());
+
+        const allRefs = await referencesAt(index, source, position('demo_scale'));
+        assert.ok(allRefs.locations.some(location => location.uri.path.endsWith('/Helpers.h')));
+        await vscode.commands.executeCommand('systemConstants.findReferences', sourceUri, position('demo_scale'));
+        await relationships.setCalls(await callsAt(index, source, position('demo_scale')));
+        const [functionNode] = await relationships.getChildren(relationships.root);
+        const [incoming, outgoing] = await relationships.getChildren(functionNode);
+        assert.ok((await relationships.getChildren(incoming)).some(node => node.label === 'demo_control'));
+        assert.ok((await relationships.getChildren(outgoing)).some(node => node.label === 'local_gain'));
+        await vscode.commands.executeCommand('systemConstants.showCallHierarchy', sourceUri, position('demo_scale'));
+
+        const arxmlUri = vscode.Uri.joinPath(root, 'FC_Demo', 'Runnables.arxml');
+        const arxml = await vscode.workspace.openTextDocument(arxmlUri);
+        for (const symbol of ['ControlMain', 'demo_control']) {
+            const at = arxml.positionAt(arxml.getText().indexOf(symbol) + 1);
+            const targets = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', arxmlUri, at);
+            assert.ok(targets.some(link => (link.targetUri ?? link.uri).toString() === sourceUri.toString()));
+        }
+        await vscode.commands.executeCommand('systemConstants.showRunnableLinks', sourceUri, position('demo_control'));
+
         functions.follow(source);
         assert.deepEqual(functions.getChildren().map(element => functions.getTreeItem(element).label),
             ['local_gain', 'demo_control']);
@@ -85,6 +124,7 @@ async function run() {
         assert.equal(vscode.window.activeTextEditor.document.uri.toString(), helperUri.toString());
         assert.equal(vscode.window.activeTextEditor.document.getText(vscode.window.activeTextEditor.selection), 'header_gain');
     } finally {
+        relationships.dispose();
         functions.dispose();
         includes.dispose();
         index.dispose();

@@ -45,9 +45,9 @@ for suffix, content_type in {
 }.items():
     ET.SubElement(content_types, "Default", Extension=suffix, ContentType=content_type)
 
-asset_dir = ROOT.parent / "skills" / "c-definition-navigator" / "assets"
+asset_dir = ROOT.parent / "skills" / "vscode-guide" / "assets"
 asset_dir.mkdir(parents=True, exist_ok=True)
-package = asset_dir / f"c-definition-navigator-{extension['version']}.vsix"
+package = asset_dir / f"vscode-guide-{extension['version']}.vsix"
 files = [ROOT / "package.json", ROOT / "README.md", *sorted((ROOT / "src").glob("*.js"))]
 with ZipFile(package, "w", compression=ZIP_DEFLATED) as archive:
     archive.writestr("extension.vsixmanifest", ET.tostring(manifest, encoding="utf-8", xml_declaration=True))

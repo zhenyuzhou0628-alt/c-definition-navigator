@@ -1,4 +1,4 @@
-# C Definition Navigator
+# VSCode-Guide
 
 在 VS Code 打开包含 C/H 文件和配置、编译输出的**工程根目录**。在 C 或 C++ 文件里把鼠标放到常量名上，可查看值或定义表达式及来源。按 **Ctrl+点击** 或 **F12** 跳到定义。多处定义由 VS Code 展示候选来源，也可右键选择 **跳转到常量来源**。macOS 通常用 **Cmd+点击**。
 
@@ -17,9 +17,16 @@
 - 侧栏的 **File Functions** 按源码顺序列出当前编辑器的函数定义和行号，点击即可定位。
 - 工程使用额外的头文件目录时，把它们按搜索顺序填写在 `systemConstants.includePaths`，路径相对于工程根目录。包含树展示源码里的字面量指令，条件编译的分支都会显示。
 
+## 引用、构建依赖和 Runnable
+
+- 把光标放到 C/C++ 符号上，运行 **VSCode-Guide: Find References** 或 **VSCode-Guide: Show Call Hierarchy**。结果出现在 **Code Relationships**。有语言服务时使用语义结果，回退时界面会标为同名匹配或源码直接调用。
+- 右键头文件选 **Show Included By**，展开反向包含关系，点击结果可跳到引用它的 `#include` 行。同名头文件无法唯一解析时，仍可在正向包含树查看候选。
+- 右键源文件选 **Show Build Include Tree**，选择该源文件的构建目标。扩展读取 `systemConstants.buildIncludeTraces` 配置的 GCC/Clang `-H` 记录。示例 `VariantProbe.c` 提供 Bench 和 Road 两份记录。
+- 在 ARXML 的 Runnable 名称或 `SYMBOL` 上按 F12，可以跳到 C 实现。在 C 函数名或已索引的 `RTE_RUNNABLE_*` 别名上运行 **Show Runnable Links**，可打开 ARXML、生成头文件别名和 C 实现。
+
 ## 安装与试用
 
-1. 在 VS Code 按 **Ctrl+Shift+P**，搜索 **Install from VSIX**（**从 VSIX 安装**），选择 `c-definition-navigator-0.4.0.vsix`。
+1. 在 VS Code 按 **Ctrl+Shift+P**，搜索 **Install from VSIX**（**从 VSIX 安装**），选择 `vscode-guide-0.5.0.vsix`。
 2. 用 **打开文件夹** 打开工程根目录。有多个工作区文件夹时，各文件夹独立索引，C 文件与对应的构建产物应放在同一个工作区文件夹下。
 3. 试用自带的 `demo` 时，请直接打开 `demo` 文件夹，再打开 `FC_Demo/Control.c`。例如在 `DEMO_BUILD_REVISION` 上悬停会显示 `42`，F12 会跳到 `bin/BuildReport.html` 中的名称。
 

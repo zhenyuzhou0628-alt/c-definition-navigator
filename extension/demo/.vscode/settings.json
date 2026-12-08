@@ -1,3 +1,7 @@
 {
-  "systemConstants.textReportInclude": "**/bin/BuildConstants.log"
+  "systemConstants.textReportInclude": "**/bin/BuildConstants.log",
+  "systemConstants.buildIncludeTraces": [
+    { "name": "Bench", "source": "FC_Demo/VariantProbe.c", "trace": "bin/Bench.includes", "directory": "." },
+    { "name": "Road", "source": "FC_Demo/VariantProbe.c", "trace": "bin/Road.includes", "directory": "." }
+  ]
 }

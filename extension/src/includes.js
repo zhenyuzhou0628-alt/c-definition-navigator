@@ -83,4 +83,35 @@ function reachableFiles(index, origin, includePaths) {
     return seen;
 }
 
-module.exports = { cTokens, includeDirective, IncludeLookup, reachableFiles };
+function reverseIncludes(index, includePaths) {
+    const result = new Map();
+    for (const [origin, includes] of index.codeFiles) {
+        for (const include of includes) {
+            const matches = index.includeLookup.resolve(origin, include, includePaths);
+            if (matches.length !== 1) continue;
+            const [target] = matches;
+            const users = result.get(target) ?? [];
+            users.push({ origin, include });
+            result.set(target, users);
+        }
+    }
+    return result;
+}
+
+function parseIncludeTrace(text) {
+    const root = { children: [] };
+    const stack = [root];
+    for (const line of text.split(/\r?\n/)) {
+        const entry = /^(\.+)[\t ]+(\S.*)$/.exec(line);
+        if (!entry) continue;
+        const depth = entry[1].length;
+        if (depth > stack.length) continue;
+        stack.length = depth;
+        const node = { path: entry[2].trimEnd(), children: [] };
+        stack[depth - 1].children.push(node);
+        stack.push(node);
+    }
+    return root.children;
+}
+
+module.exports = { cTokens, includeDirective, IncludeLookup, reachableFiles, reverseIncludes, parseIncludeTrace };

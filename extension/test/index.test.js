@@ -4,10 +4,10 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { parseDefinitions, createIndex, findDefinitions, assignedValues } = require('../src/definitions');
+const { parseDefinitions, createIndex, findDefinitions, assignedValues, runnableLinks } = require('../src/definitions');
 const { decodeXml } = require('../src/xml');
 const { indexCode, functionReference, findFunctions } = require('../src/functions');
-const { IncludeLookup, reachableFiles } = require('../src/includes');
+const { IncludeLookup, reachableFiles, reverseIncludes, parseIncludeTrace } = require('../src/includes');
 
 function fixture(name) {
     return readFileSync(path.join(__dirname, '..', 'demo', name), 'utf8');
@@ -194,4 +194,41 @@ test('follows transitive include references once when a guarded header recurs', 
     ];
     const index = createIndex(files.map(([uri, text]) => [uri, { definitions: [], assignments: [], sets: [], code: indexCode(text) }]));
     assert.deepEqual([...reachableFiles(index, root)], [root, first, second]);
+});
+
+test('indexes qualified direct calls within their function bodies', () => {
+    const text = 'void f(void) { if (ok()) ns::detail::run(); obj.run(); log("bogus()"); }\nvoid g() { f(); }';
+    const { functions } = indexCode(text);
+    assert.deepEqual(functions.map(fn => fn.calls.map(call => [call.qualifier, call.name])),
+        [[[undefined, 'ok'], ['ns::detail::', 'run'], [undefined, 'log']], [[undefined, 'f']]]);
+    assert.equal(text[functions[0].bodyEnd - 1], '}');
+});
+
+test('reverses only resolved includes and parses nested compiler traces', () => {
+    const source = 'file:///project/Main.c';
+    const header = 'file:///project/sub/Config.h';
+    const code = new Map([
+        [source, indexCode('#include "sub/Config.h"\n#include <Config.h>').includes],
+        [header, []], ['file:///project/alternate/Config.h', []],
+    ]);
+    const reverse = reverseIncludes({ codeFiles: code, includeLookup: new IncludeLookup(code.keys()) }, []);
+    assert.deepEqual(reverse.get(header).map(item => [item.origin, item.include.name]), [[source, 'sub/Config.h']]);
+    assert.equal(reverse.size, 1);
+    assert.deepEqual(parseIncludeTrace('warning ignored\n. a.h\n.. b.h\n. C:\\SDK Folder\\c.h\n'),
+        [{ path: 'a.h', children: [{ path: 'b.h', children: [] }] }, { path: 'C:\\SDK Folder\\c.h', children: [] }]);
+});
+
+test('joins a Runnable by its C symbol and an explicit generated alias', () => {
+    const arxml = fixture('FC_Demo/Runnables.arxml');
+    const sourceUri = 'file:///project/FC_Demo/Control.c';
+    const index = createIndex([
+        ['file:///project/FC_Demo/Runnables.arxml', parseDefinitions(arxml, 'xml')],
+        ['file:///project/bin/Rte_Control.h', parseDefinitions(fixture('bin/Rte_Control.h'), 'header')],
+        [sourceUri, { definitions: [], assignments: [], sets: [], code: indexCode(fixture('FC_Demo/Control.c')) }],
+    ]);
+    const result = runnableLinks(index, 'RTE_RUNNABLE_ControlMain');
+    assert.deepEqual(result.models.map(row => row.path), ['/Demo/Controller/Behavior/ControlMain']);
+    assert.deepEqual(result.implementations.map(row => row.uri), [sourceUri]);
+    assert.deepEqual(runnableLinks(index, 'demo_control').generated.map(row => row.name), ['RTE_RUNNABLE_ControlMain']);
+    assert.equal(arxml.slice(result.models[0].offset, result.models[0].offset + result.models[0].selectionLength), 'demo_control');
 });

@@ -27,15 +27,31 @@ function xmlDefinitions(text, rules) {
     const definitions = [];
     const assignments = [];
     const sets = [];
-    const todo = [{ node: parseXml(text), packages: [], set: undefined }];
+    const runnables = [];
+    const todo = [{ node: parseXml(text), packages: [], owners: [], set: undefined }];
     const rulesByElement = new Map(rules.map(rule => [rule.element, rule]));
 
     while (todo.length) {
-        let { node, packages, set } = todo.pop();
+        let { node, packages, owners, set } = todo.pop();
         if (node.name === 'AR-PACKAGE') {
             const name = readField(node, 'SHORT-NAME')?.text;
             if (name) {
                 packages = [...packages, name];
+            }
+        }
+        if (/-(?:SW-COMPONENT-TYPE|INTERNAL-BEHAVIOR)$/.test(node.name) || node.name === 'SWC-INTERNAL-BEHAVIOR') {
+            const name = readField(node, 'SHORT-NAME')?.text;
+            if (name) owners = [...owners, name];
+        }
+        if (node.name === 'RUNNABLE-ENTITY') {
+            const name = readField(node, 'SHORT-NAME');
+            const symbol = readField(node, 'SYMBOL');
+            if (name?.text && identifier.test(symbol?.text ?? '')) {
+                runnables.push({
+                    name: symbol.text, shortName: name.text, shortOffset: name.offset,
+                    path: '/' + [...packages, ...owners, name.text].join('/'),
+                    offset: symbol.offset, selectionLength: symbol.text.length, source: 'ARXML Runnable',
+                });
             }
         }
         if (node.name === 'SW-SYSTEMCONSTANT-VALUE-SET') {
@@ -71,10 +87,10 @@ function xmlDefinitions(text, rules) {
             }
         }
         for (let index = node.children.length - 1; index >= 0; index--) {
-            todo.push({ node: node.children[index], packages, set });
+            todo.push({ node: node.children[index], packages, owners, set });
         }
     }
-    return { definitions, assignments, sets };
+    return { definitions, assignments, sets, runnables };
 }
 
 function headerDefinitions(text) {
@@ -253,6 +269,8 @@ function createIndex(files) {
     const valueSets = new Set();
     const functions = new Map();
     const codeFiles = new Map();
+    const runnables = new Map();
+    const codeFunctions = [];
     for (const [uri, file] of files) {
         for (const definition of file.definitions) {
             const located = { ...definition, uri };
@@ -267,15 +285,38 @@ function createIndex(files) {
         for (const set of file.sets) {
             valueSets.add(set);
         }
+        for (const runnable of file.runnables ?? []) {
+            append(runnables, runnable.name, { ...runnable, uri });
+        }
         if (file.code) {
             codeFiles.set(uri, file.code.includes);
             for (const definition of file.code.functions) {
-                append(functions, definition.name, { ...definition, uri });
+                const located = { ...definition, uri };
+                append(functions, definition.name, located);
+                codeFunctions.push(located);
             }
         }
     }
     const includeLookup = new IncludeLookup(codeFiles.keys());
-    return { byName, byPath, assignments, valueSets, functions, codeFiles, includeLookup };
+    return { byName, byPath, assignments, valueSets, functions, codeFiles, codeFunctions, runnables, includeLookup };
+}
+
+function runnableLinks(index, name) {
+    const aliases = name.startsWith('RTE_RUNNABLE_') ? index.byName.get(name) ?? [] : [];
+    const symbols = new Set([name, ...aliases.map(alias => alias.value).filter(value => identifier.test(value ?? ''))]);
+    const models = [...symbols].flatMap(symbol => index.runnables.get(symbol) ?? []);
+    const generated = [];
+    const implementations = new Set();
+    for (const model of models) {
+        const macro = 'RTE_RUNNABLE_' + model.shortName;
+        const matches = (index.byName.get(macro) ?? []).filter(entry => entry.value === model.name && entry.source === '头文件宏');
+        generated.push(...matches);
+        for (const row of index.functions.get(model.name) ?? []) implementations.add(row);
+        if (matches.length) {
+            for (const row of index.functions.get(macro) ?? []) implementations.add(row);
+        }
+    }
+    return { models, generated: [...new Set(generated)], implementations: [...implementations] };
 }
 
 function findDefinitions(index, symbol, settings) {
@@ -309,4 +350,4 @@ function assignedValues(index, path, selected) {
     return { assignments: assignments.filter(assignment => assignment.set === matches[0]), selectedSet: matches[0] };
 }
 
-module.exports = { parseDefinitions, createIndex, findDefinitions, assignedValues, identifier };
+module.exports = { parseDefinitions, createIndex, findDefinitions, assignedValues, identifier, runnableLinks };
