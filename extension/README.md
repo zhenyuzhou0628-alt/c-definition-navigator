@@ -24,9 +24,15 @@
 - 右键源文件选 **Show Build Include Tree**，选择该源文件的构建目标。扩展读取 `systemConstants.buildIncludeTraces` 配置的 GCC/Clang `-H` 记录。示例 `VariantProbe.c` 提供 Bench 和 Road 两份记录。
 - 在 ARXML 的 Runnable 名称或 `SYMBOL` 上按 F12，可以跳到 C 实现。在 C 函数名或已索引的 `RTE_RUNNABLE_*` 别名上运行 **Show Runnable Links**，可打开 ARXML、生成头文件别名和 C 实现。
 
+## 停用分支灰显
+
+对 C/C++ IntelliSense 或 clangd 判定为停用的 `#if` 分支，扩展提供更明显的中性灰底。微软 C/C++ 模式下，停用文字的默认不透明度为 `0.78`，代码更容易读。你在用户或工作区设置中填写的颜色和不透明度优先。
+
+灰显随当前构建的预处理宏变化。系统常量参与条件编译时，语言服务需要读到相应的编译参数或生成头文件。
+
 ## 安装与试用
 
-1. 在 VS Code 按 **Ctrl+Shift+P**，搜索 **Install from VSIX**（**从 VSIX 安装**），选择 `vscode-guide-0.5.0.vsix`。
+1. 在 VS Code 按 **Ctrl+Shift+P**，搜索 **Install from VSIX**（**从 VSIX 安装**），选择 `vscode-guide-0.5.1.vsix`。
 2. 用 **打开文件夹** 打开工程根目录。有多个工作区文件夹时，各文件夹独立索引，C 文件与对应的构建产物应放在同一个工作区文件夹下。
 3. 试用自带的 `demo` 时，请直接打开 `demo` 文件夹，再打开 `FC_Demo/Control.c`。例如在 `DEMO_BUILD_REVISION` 上悬停会显示 `42`，F12 会跳到 `bin/BuildReport.html` 中的名称。
 

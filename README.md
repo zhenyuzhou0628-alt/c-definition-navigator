@@ -4,11 +4,13 @@ Navigate embedded C/C++ projects in VS Code. Trace references and calls, inspect
 
 ## Install in VS Code
 
-1. Download [VSCode-Guide 0.5.0](skills/vscode-guide/assets/vscode-guide-0.5.0.vsix).
+1. Download [VSCode-Guide 0.5.1](skills/vscode-guide/assets/vscode-guide-0.5.1.vsix).
 2. Run **Extensions: Install from VSIX…** in the Command Palette and select the downloaded file.
 3. Open the folder containing both your source code and its configuration or generated build reports.
 
 Use **Ctrl+click** or **F12** on an include path, function name, or constant. On macOS, use **Cmd+click** or **F12**. VS Code shows the locations when more than one definition matches. For C/C++ calls, Navigator prefers a matching `static` function in the source file or a reachable header. From a CSV, Navigator can list file-local functions across the workspace.
+
+Inactive `#if` branches get a neutral gray background and more readable text when the C/C++ extension or clangd identifies them. Explicit user and workspace settings take precedence. See [inactive code settings](skills/vscode-guide/references/workspace-settings.md#inactive-code-contrast).
 
 ## Explorer views
 

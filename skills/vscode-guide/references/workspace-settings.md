@@ -31,3 +31,14 @@ Capture the compiler's standard error with GCC or Clang `-H`, using the original
 ## Runnable links
 
 The model is joined by `RUNNABLE-ENTITY/SYMBOL`. The extension reads `RTE_RUNNABLE_<SHORT-NAME>` from indexed headers when its value is the Runnable symbol. Keep generated headers in the workspace index. Project-specific generator names or variants may require additional mapping.
+
+## Inactive code contrast
+
+VSCode-Guide contributes display defaults. The language service determines inactivity from preprocessor definitions, includes, and the active build configuration. If a system constant comes from a generated header, give the language service the same include paths and defines used in the build.
+
+| Language service | Settings |
+| --- | --- |
+| Microsoft C/C++ | `C_Cpp.inactiveRegionOpacity` defaults to `0.78`; `C_Cpp.inactiveRegionBackgroundColor` defaults to `#80808033`. The C/C++ extension applies them when `C_Cpp.dimInactiveRegions` is enabled. |
+| clangd | `clangd.inactiveRegions.useBackgroundHighlight` defaults to `true`. Set `clangd.inactiveRegions.background` in `workbench.colorCustomizations` for a custom shade. If you use opacity mode, `clangd.inactiveRegions.opacity` defaults to `0.78`. |
+
+Explicit user and workspace values take priority over these defaults.

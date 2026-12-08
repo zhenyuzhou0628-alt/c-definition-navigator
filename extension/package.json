@@ -2,7 +2,7 @@
   "name": "system-constants",
   "displayName": "VSCode-Guide",
   "description": "Navigate embedded C/C++ projects with call and include trees, build traces, and AUTOSAR Runnable links.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "local-engineering",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages", "Other"],
@@ -21,6 +21,15 @@
     "package": "python scripts/package.py"
   },
   "contributes": {
+    "configurationDefaults": {
+      "C_Cpp.inactiveRegionOpacity": 0.78,
+      "C_Cpp.inactiveRegionBackgroundColor": "#80808033",
+      "clangd.inactiveRegions.useBackgroundHighlight": true,
+      "clangd.inactiveRegions.opacity": 0.78,
+      "workbench.colorCustomizations": {
+        "clangd.inactiveRegions.background": "#80808033"
+      }
+    },
     "commands": [
       {
         "command": "systemConstants.showIncludeTree",
