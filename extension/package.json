@@ -2,7 +2,7 @@
   "name": "system-constants",
   "displayName": "VSCode-Guide",
   "description": "Navigate embedded C/C++ projects with call and include trees, build traces, and AUTOSAR Runnable links.",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "publisher": "local-engineering",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages", "Other"],

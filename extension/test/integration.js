@@ -65,7 +65,9 @@ async function run() {
     const relationships = new Relationships();
     try {
         const pinned = includes.setRoot(sourceUri);
-        const helpers = (await includes.getChildren(pinned)).find(item => item.label === 'Helpers.h');
+        const direct = (await includes.getChildren(pinned)).filter(item => item.uri?.toString() === helperUri.toString());
+        assert.equal(direct.length, 1, 'A header appears once under its includer');
+        const [helpers] = direct;
         const scale = (await includes.getChildren(helpers)).find(item => item.label === 'detail/ScaleConfig.h');
         const control = (await includes.getChildren(scale)).find(item => item.label === '../Control.h');
         assert.equal(scale.uri.toString(), configUri.toString());

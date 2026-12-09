@@ -4,7 +4,7 @@ Navigate embedded C/C++ projects in VS Code. Trace references and calls, inspect
 
 ## Install in VS Code
 
-1. Download [VSCode-Guide 0.5.1](skills/vscode-guide/assets/vscode-guide-0.5.1.vsix).
+1. Download [VSCode-Guide 0.5.2](skills/vscode-guide/assets/vscode-guide-0.5.2.vsix).
 2. Run **Extensions: Install from VSIX…** in the Command Palette and select the downloaded file.
 3. Open the folder containing both your source code and its configuration or generated build reports.
 
@@ -21,6 +21,8 @@ Inactive `#if` branches get a neutral gray background and more readable text whe
 - **Code Relationships** displays **Find References**, **Show Call Hierarchy**, and **Show Runnable Links** results. The first two use a language provider when available, with name matching and direct-call scanning as fallbacks. Expand incoming and outgoing calls to follow chains.
 
 The source include tree shows literal directives across conditional branches. The build include tree displays the recorded compiler output for one translation unit. The reverse tree lists uniquely resolved source includes. See the [workspace settings guide](skills/vscode-guide/references/workspace-settings.md).
+
+Each tree lists a file once under the same parent. The same header can appear under each file that includes it. In the build tree, repeated entries under a parent contribute their child headers to a single entry.
 
 ## Try the examples
 

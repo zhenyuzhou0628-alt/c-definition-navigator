@@ -83,11 +83,24 @@ function reachableFiles(index, origin, includePaths) {
     return seen;
 }
 
+function* uniqueIncludes(lookup, origin, includes, includePaths) {
+    const seen = new Set();
+    for (const include of includes) {
+        const matches = lookup.resolve(origin, include, includePaths);
+        const key = matches.length
+            ? JSON.stringify(matches)
+            : (include.quoted ? '"' : '<') + normalizeCase(path.normalize(include.name.replaceAll('\\', '/')));
+        if (!seen.has(key)) {
+            seen.add(key);
+            yield { include, matches };
+        }
+    }
+}
+
 function reverseIncludes(index, includePaths) {
     const result = new Map();
     for (const [origin, includes] of index.codeFiles) {
-        for (const include of includes) {
-            const matches = index.includeLookup.resolve(origin, include, includePaths);
+        for (const { include, matches } of uniqueIncludes(index.includeLookup, origin, includes, includePaths)) {
             if (matches.length !== 1) continue;
             const [target] = matches;
             const users = result.get(target) ?? [];
@@ -98,8 +111,8 @@ function reverseIncludes(index, includePaths) {
     return result;
 }
 
-function parseIncludeTrace(text) {
-    const root = { children: [] };
+function parseIncludeTrace(text, identify) {
+    const root = { node: { children: [] } };
     const stack = [root];
     for (const line of text.split(/\r?\n/)) {
         const entry = /^(\.+)[\t ]+(\S.*)$/.exec(line);
@@ -107,11 +120,20 @@ function parseIncludeTrace(text) {
         const depth = entry[1].length;
         if (depth > stack.length) continue;
         stack.length = depth;
-        const node = { path: entry[2].trimEnd(), children: [] };
-        stack[depth - 1].children.push(node);
-        stack.push(node);
+        const parent = stack[depth - 1];
+        const name = entry[2].trimEnd();
+        const key = identify?.(name) ?? path.normalize(name.replaceAll('\\', '/'));
+        const siblings = parent.byPath ??= new Map();
+        let branch = siblings.get(key);
+        if (!branch) {
+            const node = { path: name, children: [] };
+            branch = { node };
+            siblings.set(key, branch);
+            parent.node.children.push(node);
+        }
+        stack.push(branch);
     }
-    return root.children;
+    return root.node.children;
 }
 
-module.exports = { cTokens, includeDirective, IncludeLookup, reachableFiles, reverseIncludes, parseIncludeTrace };
+module.exports = { cTokens, includeDirective, IncludeLookup, reachableFiles, uniqueIncludes, reverseIncludes, parseIncludeTrace };

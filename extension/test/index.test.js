@@ -7,7 +7,7 @@ const { test } = require('node:test');
 const { parseDefinitions, createIndex, findDefinitions, assignedValues, runnableLinks } = require('../src/definitions');
 const { decodeXml } = require('../src/xml');
 const { indexCode, functionReference, findFunctions } = require('../src/functions');
-const { IncludeLookup, reachableFiles, reverseIncludes, parseIncludeTrace } = require('../src/includes');
+const { IncludeLookup, reachableFiles, uniqueIncludes, reverseIncludes, parseIncludeTrace } = require('../src/includes');
 
 function fixture(name) {
     return readFileSync(path.join(__dirname, '..', 'demo', name), 'utf8');
@@ -216,6 +216,44 @@ test('reverses only resolved includes and parses nested compiler traces', () => 
     assert.equal(reverse.size, 1);
     assert.deepEqual(parseIncludeTrace('warning ignored\n. a.h\n.. b.h\n. C:\\SDK Folder\\c.h\n'),
         [{ path: 'a.h', children: [{ path: 'b.h', children: [] }] }, { path: 'C:\\SDK Folder\\c.h', children: [] }]);
+});
+
+test('keeps the first include of each resolved header within a file', () => {
+    const source = 'file:///project/Main.c';
+    const other = 'file:///project/Sub.c';
+    const header = 'file:///project/sub/Config.h';
+    const alternate = 'file:///project/alternate/Config.h';
+    const includes = indexCode([
+        '#include "sub/Config.h"',
+        '#include "./sub/../sub/Config.h"',
+        '#include "alternate/Config.h"',
+        '#include <Config.h>',
+        '#include <./Config.h>',
+        '#include "Missing.h"',
+        '#include "./Missing.h"',
+    ].join('\n')).includes;
+    const codeFiles = new Map([[source, includes], [other, includes.slice(1, 2)], [header, []], [alternate, []]]);
+    const includeLookup = new IncludeLookup(codeFiles.keys());
+    const nodes = [...uniqueIncludes(includeLookup, source, includes, [])];
+    assert.deepEqual(nodes.map(row => row.include.name), ['sub/Config.h', 'alternate/Config.h', 'Config.h', 'Missing.h']);
+    assert.deepEqual(nodes.map(row => row.matches), [[header], [alternate], [alternate, header], []]);
+    const reverse = reverseIncludes({ codeFiles, includeLookup }, []);
+    assert.deepEqual(reverse.get(header).map(row => [row.origin, row.include.start]),
+        [[source, includes[0].start], [other, includes[1].start]]);
+});
+
+test('merges repeated siblings in the build trace without dropping their dependencies', () => {
+    const trace = [
+        '. common/Config.h', '.. common/First.h',
+        '. ./common/Config.h', '.. ./common/First.h', '... common/Extra.h', '.. common/Second.h',
+        '. other/Config.h', '.. common/First.h',
+    ].join('\n');
+    const [common, other, extra] = parseIncludeTrace(trace);
+    assert.equal(extra, undefined);
+    assert.deepEqual([common.path, other.path], ['common/Config.h', 'other/Config.h']);
+    assert.deepEqual(common.children.map(child => child.path), ['common/First.h', 'common/Second.h']);
+    assert.deepEqual(common.children[0].children.map(child => child.path), ['common/Extra.h']);
+    assert.deepEqual(other.children, [{ path: 'common/First.h', children: [] }]);
 });
 
 test('joins a Runnable by its C symbol and an explicit generated alias', () => {

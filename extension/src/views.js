@@ -3,7 +3,7 @@
 const vscode = require('vscode');
 const { posix: path, win32 } = require('node:path');
 const { documentCode } = require('./functions');
-const { reverseIncludes, parseIncludeTrace } = require('./includes');
+const { uniqueIncludes, reverseIncludes, parseIncludeTrace } = require('./includes');
 const reverseCache = new WeakMap();
 
 function isSource(uri) {
@@ -115,9 +115,8 @@ class IncludeTree extends NavigationView {
             }
             const includes = index.codeFiles.get(key)
                 ?? documentCode(await vscode.workspace.openTextDocument(item.uri)).includes;
-            return includes.map(include => {
+            return Array.from(uniqueIncludes(index.includeLookup, key, includes, project.settings.includePaths), ({ include, matches }) => {
                 const id = item.id + ':' + include.start;
-                const matches = index.includeLookup.resolve(key, include, project.settings.includePaths);
                 if (matches.length === 1) {
                     return this.target(matches[0], include.name, id, item, index);
                 }
@@ -142,7 +141,11 @@ class IncludeTree extends NavigationView {
             const stat = await vscode.workspace.fs.stat(uri);
             if (stat.size > 32 * 1024 * 1024) throw new Error('The include trace exceeds 32 MiB.');
             const bytes = await vscode.workspace.fs.readFile(uri);
-            children = parseIncludeTrace(Buffer.from(bytes).toString('utf8'));
+            children = parseIncludeTrace(Buffer.from(bytes).toString('utf8'), name => {
+                const target = traceUri(item.build, name);
+                return process.platform === 'win32' && target?.scheme === 'file'
+                    ? target.fsPath.toLowerCase() : target?.toString();
+            });
             if (!children.length) return [{ label: 'No include entries in this trace', id: item.id + ':empty', parent: item }];
         }
         const build = item.build;
